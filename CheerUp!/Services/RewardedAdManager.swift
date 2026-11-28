@@ -5,6 +5,9 @@ import UIKit
 #if canImport(GoogleMobileAds)
 import GoogleMobileAds
 #endif
+#if canImport(UserMessagingPlatform)
+import UserMessagingPlatform
+#endif
 
 // MARK: - AdMob Configuration
 
@@ -59,6 +62,7 @@ final class RewardedAdManager: NSObject {
     private(set) var wheelsState: RewardedAdState = .idle
     private(set) var isPresentingAd: Bool = false
     private(set) var menuVisitCount: Int = 0
+    private(set) var isPrivacyOptionsRequired: Bool = false
 
     /// Backward compatibility alias for arcadeState
     var state: RewardedAdState {
@@ -84,10 +88,61 @@ final class RewardedAdManager: NSObject {
         super.init()
     }
 
-    // MARK: - SDK Initialization
+    // MARK: - UMP Consent & SDK Initialization
+
+    /// Requests Google UMP consent (GDPR/EEA/UK/US states) if required, then starts MobileAds & preloads ads.
+    func requestConsentAndStartAds() {
+        #if canImport(UserMessagingPlatform)
+        let parameters = RequestParameters()
+        ConsentInformation.shared.requestConsentInfoUpdate(with: parameters) { [weak self] requestError in
+            Self.runOnMain {
+                guard let self else { return }
+                self.isPrivacyOptionsRequired = (ConsentInformation.shared.privacyOptionsRequirementStatus == .required)
+                if requestError != nil {
+                    // Proceed gracefully if offline or UMP unavailable
+                    if ConsentInformation.shared.canRequestAds {
+                        self.startSDKIfNeeded()
+                        self.preloadAllIfNeeded()
+                    }
+                    return
+                }
+
+                let presenter = Self.topViewController()
+                ConsentForm.loadAndPresentIfRequired(from: presenter) { [weak self] _ in
+                    Self.runOnMain {
+                        guard let self else { return }
+                        self.isPrivacyOptionsRequired = (ConsentInformation.shared.privacyOptionsRequirementStatus == .required)
+                        if ConsentInformation.shared.canRequestAds {
+                            self.startSDKIfNeeded()
+                            self.preloadAllIfNeeded()
+                        }
+                    }
+                }
+            }
+        }
+        #else
+        startSDKIfNeeded()
+        preloadAllIfNeeded()
+        #endif
+    }
+
+    /// Presents the Google UMP Privacy Options form from Settings for EEA/UK users.
+    func presentPrivacyOptionsForm() {
+        #if canImport(UserMessagingPlatform)
+        guard let presenter = Self.topViewController() else { return }
+        ConsentForm.presentPrivacyOptionsForm(from: presenter) { [weak self] _ in
+            Self.runOnMain {
+                self?.isPrivacyOptionsRequired = (ConsentInformation.shared.privacyOptionsRequirementStatus == .required)
+            }
+        }
+        #endif
+    }
 
     func startSDKIfNeeded() {
         guard !isSDKStarted else { return }
+        #if canImport(UserMessagingPlatform)
+        guard ConsentInformation.shared.canRequestAds else { return }
+        #endif
         isSDKStarted = true
         #if canImport(GoogleMobileAds)
         MobileAds.shared.start { _ in }

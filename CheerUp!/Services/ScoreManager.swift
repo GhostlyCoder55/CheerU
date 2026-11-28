@@ -8,6 +8,7 @@ final class ScoreManager {
 
     private let defaults = UserDefaults.standard
     private let prefix = "cheerup.highscore."
+    private let stateLock = NSLock()
     private var cachedScores: [GameIdentifier: Int] = [:]
     private var recordedChessMatchIDs = Set<UUID>()
 
@@ -23,24 +24,32 @@ final class ScoreManager {
     }
 
     private func reloadCache() {
-        for game in GameIdentifier.allCases {
-            cachedScores[game] = defaults.integer(forKey: prefix + game.rawValue)
+        stateLock.withLock {
+            for game in GameIdentifier.allCases {
+                cachedScores[game] = defaults.integer(forKey: prefix + game.rawValue)
+            }
         }
     }
 
     func highScore(for game: GameIdentifier) -> Int {
-        if let cached = cachedScores[game] {
-            return cached
+        stateLock.withLock {
+            if let cached = cachedScores[game] {
+                return cached
+            }
+            let stored = defaults.integer(forKey: prefix + game.rawValue)
+            cachedScores[game] = stored
+            return stored
         }
-        let stored = defaults.integer(forKey: prefix + game.rawValue)
-        cachedScores[game] = stored
-        return stored
     }
 
     func updateHighScore(for game: GameIdentifier, score: Int) {
-        let current = highScore(for: game)
-        if score > current {
+        let shouldPersist = stateLock.withLock { () -> Bool in
+            let current = cachedScores[game] ?? defaults.integer(forKey: prefix + game.rawValue)
+            guard score > current else { return false }
             cachedScores[game] = score
+            return true
+        }
+        if shouldPersist {
             defaults.set(score, forKey: prefix + game.rawValue)
         }
     }
@@ -53,8 +62,8 @@ final class ScoreManager {
     ) -> Int {
         let currentWins = highScore(for: .chess)
         if let matchID {
-            guard !recordedChessMatchIDs.contains(matchID) else { return currentWins }
-            recordedChessMatchIDs.insert(matchID)
+            let inserted = stateLock.withLock { recordedChessMatchIDs.insert(matchID).inserted }
+            guard inserted else { return currentWins }
         }
         if winner == humanColor {
             let updatedWins = currentWins + 1

@@ -50,8 +50,7 @@ struct RootView: View {
         }
         .onAppear {
             GameCenterManager.shared.authenticateLocalPlayer()
-            RewardedAdManager.shared.startSDKIfNeeded()
-            RewardedAdManager.shared.preloadAllIfNeeded()
+            RewardedAdManager.shared.requestConsentAndStartAds()
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) {
                 withAnimation(.easeInOut(duration: 0.5)) {
                     isShowingLaunchScreen = false

@@ -103,6 +103,37 @@ struct SettingsView: View {
                     .padding(.vertical, 10)
                 }
 
+                // PRIVACY Section (Shown when Google UMP requires a privacy options entry point, e.g. EEA/UK)
+                if RewardedAdManager.shared.isPrivacyOptionsRequired {
+                    settingsSection(
+                        title: languageManager.tr("PRIVACY", "CONFIDENTIALITÉ", "PRIVACIDAD")
+                    ) {
+                        Button(action: {
+                            HapticsManager.shared.selection()
+                            RewardedAdManager.shared.presentPrivacyOptionsForm()
+                        }) {
+                            HStack(spacing: 12) {
+                                Image(systemName: "hand.raised.fill")
+                                    .font(.system(size: 16, weight: .semibold))
+                                    .foregroundStyle(CheerUpColors.mutedSilver)
+                                    .frame(width: 24)
+
+                                Text(languageManager.tr("Ad Privacy Options", "Options de confidentialité", "Privacidad de anuncios"))
+                                    .font(CheerUpFont.body)
+                                    .foregroundStyle(CheerUpColors.lightGrey)
+
+                                Spacer()
+
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 13, weight: .bold))
+                                    .foregroundStyle(CheerUpColors.mutedSilver)
+                            }
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 14)
+                        }
+                    }
+                }
+
                 // ABOUT Section
                 settingsSection(
                     title: languageManager.tr("ABOUT", "À PROPOS", "ACERCA DE")

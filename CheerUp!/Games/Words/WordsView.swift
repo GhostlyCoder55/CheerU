@@ -1,4 +1,5 @@
 import SwiftUI
+import Combine
 import UIKit
 
 // MARK: - Horizontal Shake GeometryEffect
@@ -797,6 +798,8 @@ struct WordsView: View {
     @State private var draftDifficulty: WordsDifficulty = .normal
     @State private var draftTimedArcade: Bool = false
 
+    private let clockTimer = Timer.publish(every: 0.25, on: .main, in: .common).autoconnect()
+
     private let qwertyRow1: [Character] = Array("QWERTYUIOP")
     private let qwertyRow2: [Character] = Array("ASDFGHJKL")
     private let qwertyRow3: [Character] = Array("ZXCVBNM")
@@ -926,7 +929,7 @@ struct WordsView: View {
                 viewModel.showHelpSheet = true
             }
         }
-        .onReceive(Timer.publish(every: 0.25, on: .main, in: .common).autoconnect()) { now in
+        .onReceive(clockTimer) { now in
             viewModel.tickTimerIfNeeded(now: now, reduceMotion: reduceMotion)
         }
         .onChange(of: scenePhase) { _, newPhase in

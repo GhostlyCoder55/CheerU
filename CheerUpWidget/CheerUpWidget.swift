@@ -135,7 +135,7 @@ let compliments = [
     "Even the sun envies you!",
     "Empathy is your superpower!",
     "You radiate good vibes!",
-    "Your natural born leader!",
+    "You're a natural born leader!",
     "You can do anything!",
     "You’re a walking masterpiece!",
     "Your thoughtfulness is rare!",
@@ -167,7 +167,7 @@ let compliments = [
     "You turn setbacks into comebacks!",
     "You make the world warmer!",
     "You shine bright like a diamond!",
-    "You are a precious stardust!"
+    "You are precious stardust!"
 
 ]
 

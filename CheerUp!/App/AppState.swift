@@ -6,8 +6,13 @@ import UIKit
 // up to 120Hz on ProMotion iPhones — mirrors Android Display.Mode.refreshRate).
 
 enum MobileDisplayConfig {
+    @MainActor
     static var preferredGameFPS: Int {
-        let maxFPS = UIScreen.main.maximumFramesPerSecond
+        let activeScreen = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .first(where: { $0.activationState == .foregroundActive })?.screen
+            ?? UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first?.screen
+        let maxFPS = activeScreen?.maximumFramesPerSecond ?? 60
         return min(120, max(60, maxFPS))
     }
 }
