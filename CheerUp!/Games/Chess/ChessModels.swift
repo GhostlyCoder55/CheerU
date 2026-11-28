@@ -174,7 +174,32 @@ enum ChessGameStatus: Equatable, Sendable {
     }
 }
 
-// MARK: - AI Difficulty & Quick Clock Modes
+// MARK: - Game Mode, AI Difficulty & Quick Clock Modes
+
+enum ChessGameMode: String, CaseIterable, Identifiable, Sendable {
+    case vsAI
+    case twoPlayer
+
+    var id: String { rawValue }
+
+    var localizedTitle: String {
+        switch self {
+        case .vsAI:
+            return LanguageManager.shared.tr("Play vs AI", "Contre l'IA", "Contra la IA")
+        case .twoPlayer:
+            return LanguageManager.shared.tr("2 Players", "2 Joueurs", "2 Jugadores")
+        }
+    }
+
+    var shortBadge: String {
+        switch self {
+        case .vsAI:
+            return LanguageManager.shared.tr("VS AI", "VS IA", "VS IA")
+        case .twoPlayer:
+            return LanguageManager.shared.tr("2P Local", "2J Local", "2J Local")
+        }
+    }
+}
 
 enum ChessDifficulty: String, CaseIterable, Identifiable, Sendable {
     case beginner

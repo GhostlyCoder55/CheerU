@@ -83,6 +83,7 @@ enum GameIdentifier: String, CaseIterable, Identifiable {
     case rush = "rush"
     case chess = "chess"
     case wheels = "wheels"
+    case words = "words"
 
     var id: String { rawValue }
 
@@ -94,6 +95,7 @@ enum GameIdentifier: String, CaseIterable, Identifiable {
         case .rush:     return "RUSH"
         case .chess:    return "CHESS"
         case .wheels:   return "WHEELS"
+        case .words:    return "WORDS"
         }
     }
 
@@ -111,6 +113,8 @@ enum GameIdentifier: String, CaseIterable, Identifiable {
             return LanguageManager.shared.tr("Classic • Pixel Strategy", "Classique • Stratégie Pixel", "Clásico • Estrategia Píxel")
         case .wheels:
             return LanguageManager.shared.tr("Surprise Wheel", "Roue Surprise", "Rueda Sorpresa")
+        case .words:
+            return LanguageManager.shared.tr("Daily • 5-Letter Puzzle", "Quotidien • Mot 5 Lettres", "Diario • Palabra 5 Letras")
         }
     }
 
@@ -152,6 +156,12 @@ enum GameIdentifier: String, CaseIterable, Identifiable {
                 "Tournez la roue pour des surprises et défis.",
                 "Gira la rueda para sorpresas y retos."
             )
+        case .words:
+            return LanguageManager.shared.tr(
+                "Guess the hidden 5-letter word in six tries in Arcade or Daily mode.",
+                "Devinez le mot caché de 5 lettres en six essais en mode Arcade ou Quotidien.",
+                "Adivina la palabra oculta de 5 letras en seis intentos en modo Arcade o Diario."
+            )
         }
     }
 
@@ -169,12 +179,14 @@ enum GameIdentifier: String, CaseIterable, Identifiable {
             return "crown.fill"
         case .wheels:
             return "slider.horizontal.3"
+        case .words:
+            return "character.textbox"
         }
     }
 
     var isGame: Bool {
         switch self {
-        case .tap, .pingPong, .gravity, .rush, .chess: return true
+        case .tap, .pingPong, .gravity, .rush, .chess, .words: return true
         case .wheels: return false
         }
     }

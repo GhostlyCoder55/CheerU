@@ -50,6 +50,17 @@ final class ChessScene: SKScene {
 
     private var didBuildScene = false
     private(set) var isAnimatingMove = false
+    var gameMode: ChessGameMode = .vsAI {
+        didSet {
+            guard oldValue != gameMode, didBuildScene else { return }
+            let oldFlipped = (oldValue == .vsAI && playerColor == .dark)
+            if oldFlipped != isBoardFlipped {
+                didBuildScene = false
+                ensureBuilt()
+            }
+        }
+    }
+    var activeTurnColor: PieceColor = .light
     var playerColor: PieceColor = .light {
         didSet {
             guard oldValue != playerColor, didBuildScene else { return }
@@ -57,7 +68,10 @@ final class ChessScene: SKScene {
             ensureBuilt()
         }
     }
-    private var isBoardFlipped: Bool { playerColor == .dark }
+    private var isBoardFlipped: Bool { gameMode == .vsAI && playerColor == .dark }
+    private var interactivePieceColor: PieceColor {
+        gameMode == .twoPlayer ? activeTurnColor : playerColor
+    }
     var isGamePaused: Bool = false {
         didSet {
             worldNode.isPaused = isGamePaused
@@ -288,6 +302,7 @@ final class ChessScene: SKScene {
         ensureBuilt()
         animationGeneration += 1
         isAnimatingMove = false
+        activeTurnColor = state.turn
         cancelActiveDrag(snapBack: false)
         animator.reset()
 
@@ -450,6 +465,7 @@ final class ChessScene: SKScene {
         ensureBuilt()
         let currentGen = animationGeneration
         isAnimatingMove = true
+        activeTurnColor = resultingState.turn
         cancelActiveDrag(snapBack: false)
         clearLegalMoveMarkers()
         clearCheckHighlight()
@@ -569,7 +585,8 @@ final class ChessScene: SKScene {
                let kingAnim = pieceNodes[kingID] {
                 showCheckHighlight(at: kingSq)
                 let attackerAnim = pieceNodes[move.movedPiece.id]
-                AudioManager.shared.play(winner == playerColor ? .win : .error)
+                let playWinSound = (gameMode == .twoPlayer) || (winner == playerColor)
+                AudioManager.shared.play(playWinSound ? .win : .error)
                 animator.checkmate(king: kingAnim, attacker: attackerAnim) { [weak self] in
                     guard let self, self.animationGeneration == generation else { return }
                     self.isAnimatingMove = false
@@ -601,9 +618,10 @@ final class ChessScene: SKScene {
     }
 
     private func updateAdvantageLabels() {
-        let playerCapturedMat = playerColor == .light ? darkCapturedTray.materialValue : lightCapturedTray.materialValue
-        let aiCapturedMat = playerColor == .light ? lightCapturedTray.materialValue : darkCapturedTray.materialValue
-        let diff = playerCapturedMat - aiCapturedMat
+        let bottomIsLight = !isBoardFlipped
+        let bottomCapturedMat = bottomIsLight ? darkCapturedTray.materialValue : lightCapturedTray.materialValue
+        let topCapturedMat = bottomIsLight ? lightCapturedTray.materialValue : darkCapturedTray.materialValue
+        let diff = bottomCapturedMat - topCapturedMat
         bottomAdvantageLabel?.text = diff > 0 ? "+\(diff)" : ""
         topAdvantageLabel?.text = diff < 0 ? "+\(-diff)" : ""
     }
@@ -619,8 +637,8 @@ final class ChessScene: SKScene {
         touchStartPoint = pt
         isDraggingPiece = false
 
-        // If user touches a friendly piece belonging to playerColor, select it immediately for snappy response
-        if let entry = pieceNodes.first(where: { pieceSquareMap[$0.key] == sq && $0.value.color == playerColor }) {
+        // If user touches a friendly piece belonging to the active controllable side, select it immediately
+        if let entry = pieceNodes.first(where: { pieceSquareMap[$0.key] == sq && $0.value.color == interactivePieceColor }) {
             draggedPieceID = entry.key
             gameDelegate?.chessSceneDidTapSquare(sq)
         } else {

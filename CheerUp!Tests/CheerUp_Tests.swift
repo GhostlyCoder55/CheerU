@@ -61,10 +61,10 @@ struct CheerUp_Tests {
     }
 
     @Test func wheelsEngineSpinAndOutcomes() async throws {
-        // Verify all timed Wheels challenges have doubled durations (10s...30s, even values)
+        // Verify all timed Wheels challenges use 30-second timers
         let timedOutcomes = WheelsData.outcomes.compactMap(\.timerSeconds)
-        #expect(timedOutcomes.count == 29)
-        #expect(timedOutcomes.allSatisfy { $0 >= 10 && $0 <= 30 && $0 % 2 == 0 })
+        #expect(timedOutcomes.count >= 100)
+        #expect(timedOutcomes.allSatisfy { $0 == 30 })
 
         let engine = WheelsEngine()
         #expect(!engine.isSpinning)
@@ -186,7 +186,7 @@ struct CheerUp_Tests {
     }
 
     @Test func wheelsAllOutcomesHaveTrilingualSupport() async throws {
-        #expect(WheelsData.outcomes.count >= 24)
+        #expect(WheelsData.outcomes.count >= 140)
         for outcome in WheelsData.outcomes {
             #expect(!outcome.titleEn.isEmpty)
             #expect(!outcome.titleFr.isEmpty)
@@ -194,7 +194,54 @@ struct CheerUp_Tests {
             #expect(!outcome.textEn.isEmpty)
             #expect(!outcome.textFr.isEmpty)
             #expect(!outcome.textEs.isEmpty)
+            #expect((1...4).contains(outcome.intensity))
+            if outcome.category == .dareOrConsequence {
+                #expect(outcome.consequenceEn?.isEmpty == false)
+                #expect(outcome.consequenceFr?.isEmpty == false)
+                #expect(outcome.consequenceEs?.isEmpty == false)
+            }
+            // Enforce zero dashes (-, –, —) and zero fire emojis across all strings
+            let allFields = [
+                outcome.emoji,
+                outcome.titleEn, outcome.titleFr, outcome.titleEs,
+                outcome.textEn, outcome.textFr, outcome.textEs,
+                outcome.consequenceEn ?? "", outcome.consequenceFr ?? "", outcome.consequenceEs ?? ""
+            ]
+            for field in allFields {
+                #expect(!field.contains("-"))
+                #expect(!field.contains("–"))
+                #expect(!field.contains("—"))
+                #expect(!field.contains("🔥"))
+            }
         }
+
+        // Verify all 8 categories, Happy/Chaos duality, group & individual challenges, and all 4 intensity tiers
+        for category in WheelChallengeCategory.allCases {
+            let count = WheelsData.outcomes.filter { $0.category == category }.count
+            #expect(count >= 15)
+        }
+        #expect(WheelsData.outcomes.contains(where: { $0.type == .happy }))
+        #expect(WheelsData.outcomes.contains(where: { $0.type == .chaos }))
+        #expect(WheelsData.outcomes.contains(where: { $0.isGroupChallenge }))
+        #expect(WheelsData.outcomes.contains(where: { !$0.isGroupChallenge }))
+        for lvl in 1...4 {
+            #expect(WheelsData.outcomes.contains(where: { $0.intensity == lvl }))
+        }
+
+        // Verify progressive heat escalation and anti-repeat variety across 20 spins
+        let engine = WheelsEngine()
+        engine.resetSpinCount()
+        #expect(engine.currentHeatLevel == .warmUp)
+        var seenTitles = Set<String>()
+        for _ in 0..<20 {
+            engine.spin()
+            if let title = engine.selectedOutcome?.titleEn {
+                seenTitles.insert(title)
+            }
+            engine.tick(dt: 6.0)
+        }
+        #expect(engine.currentHeatLevel == .unhinged)
+        #expect(seenTitles.count == 20)
     }
 
     @Test func pingPongEngineMovementAndRallyPhysics() async throws {
@@ -391,7 +438,10 @@ struct CheerUp_Tests {
         #expect(gcm.leaderboardID(for: .gravity) == "com.gc.cheerup.gravity.highscore")
         #expect(gcm.leaderboardID(for: .rush) == "com.gc.cheerup.rush.highscore")
         #expect(gcm.leaderboardID(for: .chess) == "com.gc.cheerup.chess.wins")
+        #expect(gcm.leaderboardID(for: .words) == "com.gc.cheerup.words.highscore")
         #expect(gcm.leaderboardID(for: .wheels) == nil)
+        #expect(GameCenterManager.wordsDailyPointsLeaderboardID == "com.gc.cheerup.words.dailypoints")
+        #expect(GameCenterManager.wordsLongestStreakLeaderboardID == "com.gc.cheerup.words.streak")
 
         #expect(PingPongGameCenterManager.leaderboardID == "com.gc.cheerup.pingpong.highscore")
         #expect(GravityGameCenterManager.leaderboardID == "com.gc.cheerup.gravity.highscore")
@@ -418,10 +468,10 @@ struct CheerUp_Tests {
             #expect(!message.es.isEmpty)
         }
 
-        let manager = await NotificationManager.shared
-        let enContent = await manager.makeReminderContent(for: .english, index: 0)
-        let frContent = await manager.makeReminderContent(for: .french, index: 0)
-        let esContent = await manager.makeReminderContent(for: .spanish, index: 0)
+        let manager = NotificationManager.shared
+        let enContent = manager.makeReminderContent(for: .english, index: 0)
+        let frContent = manager.makeReminderContent(for: .french, index: 0)
+        let esContent = manager.makeReminderContent(for: .spanish, index: 0)
 
         #expect(enContent.title == "CheerUp!")
         #expect(enContent.body == NotificationManager.reminderMessages[0].en)
@@ -435,14 +485,14 @@ struct CheerUp_Tests {
         #expect(AdMobConfig.testArcadeRewardedAdUnitID == "ca-app-pub-3940256099942544/1712485313")
         #expect(AdMobConfig.wheelsAdUnitID == "ca-app-pub-8075634631393674/3191805276")
         #expect(AdMobConfig.testWheelsAdUnitID == "ca-app-pub-3940256099942544/6978759866")
-        #expect(AdMobConfig.menuVisitsPerAd == 5)
+        #expect(AdMobConfig.menuVisitsPerAd == 7)
         #expect(AdMobConfig.preferredMaxAdDurationSeconds == 30)
 
         let manager = await RewardedAdManager.shared
         await manager.resetMenuVisitCount()
-        for visit in 1...10 {
+        for visit in 1...14 {
             let shouldShow = await manager.recordMenuVisit()
-            #expect(shouldShow == (visit % 5 == 0))
+            #expect(shouldShow == (visit % 7 == 0))
         }
         await manager.resetMenuVisitCount()
 
@@ -762,6 +812,132 @@ struct CheerUp_Tests {
         #expect(!vm.status.isTerminal)
     }
 
+    @Test func chessGrandmasterHardAndSmarterMediumTactics() async throws {
+        // 1. Forced Mate-in-2 for White: 1. Qg6+ Kh8 2. Qh7# (or Qg7#)
+        // FEN: 6k1/5ppp/8/8/8/5Q2/5PPP/6K1 w - - 0 1 -> Queen on f3, wait let's use classic forced mate-in-2:
+        // White: Kh1, Qf6, Re1; Black: Kg8, Rf8, pawns f7,g7,h7 -> 1. Re8! (or Back-rank mate in 2: 6k1/5ppp/8/8/8/8/1Q3PPP/4R1K1 w - - 0 1 -> 1. Re8#)
+        // Classic Mate-in-2: "r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq - 4 4" -> 1. Qxf7# (Mate-in-1)
+        let mateIn1 = ChessBoardState(fen: "r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq - 4 4")!
+        for diff in ChessDifficulty.allCases {
+            let mv = ChessAI.bestMove(for: mateIn1, difficulty: diff)
+            #expect(mv?.to == ChessSquare(algebraic: "f7")!)
+        }
+
+        // 2. Classic Forced Mate-in-2: White Kg1, Qd7, Rh1; Black Kh8, Rg8, pawns g7, h7 -> 1. Rxh7+ Kxh7 2. Qh3# (wait: 7k/3Q2pp/8/8/8/8/8/6KR w - - 0 1 -> 1. Rxh7+ Kxh7 2. Qh3+ Kg6...)
+        // Exact unambiguous Mate-in-2: "5rk1/5ppp/8/8/8/8/1Q3PPP/4R1K1 w - - 0 1" -> wait, Re8 Rxe8.
+        // Exact unambiguous Mate-in-2: "6k1/4Rppp/8/8/8/8/5PPP/4R1K1 w - - 0 1" -> 1. Re8# (mate-in-1).
+        // Exact Mate-in-2: "r5k1/5ppp/8/8/8/8/5PPP/4R1K1 w - - 0 1" -> 1. Re8+ Rxe8 is draw.
+        // Exact Mate-in-2: "3r2k1/5ppp/8/8/8/5Q2/5PPP/4R1K1 w - - 0 1" -> 1. Re8+ Rxe8 2. Qf7+? No.
+        // Exact Mate-in-2 (Smothered/Back-rank): "5r1k/6pp/7N/8/8/8/5PPP/5RK1 w - - 0 1" -> 1. Nf7+ Kg8... wait Rxf7.
+        // Exact Mate-in-2: "r1b2rk1/pppp1ppp/8/8/2B5/5Q2/PPPP1PPP/R3K2R w KQ - 0 1"
+        // Simple pure Mate-in-2: White Kg1, Qf7, Ra1; Black Kh8, pawns g7,h7 -> 1. Qf8+! ... wait Qf7 is mate threat.
+        // Exact Mate-in-2: "7k/5Kpp/8/8/8/8/8/7R w - - 0 1" -> 1. Kg6 Kg8 2. Rd1/Re1/Rh8? Wait: 1. Rh6 gxh6 is bad.
+        // Exact Mate-in-2: "6k1/5p1p/6p1/8/8/8/4QPPP/4R1K1 w - - 0 1" -> 1. Qe8+ Kg7 2. Qf8# (no, f8 not protected).
+        // Exact Mate-in-2: "5rk1/5p1p/5Bp1/8/8/8/5PPP/4R1K1 w - - 0 1" -> 1. Re8! Rxe8 -> no.
+        // Exact Mate-in-2: "5k2/5P2/5K2/8/8/8/8/7R w - - 0 1" -> 1. Rh8# is M1.
+        // Exact Mate-in-2: "7k/6p1/5K2/8/8/8/8/7R w - - 0 1" -> 1. Kg6 Kg8 2. Re1 (not M2).
+        // Exact Mate-in-2: "k7/8/1K6/8/8/8/8/1R6 w - - 0 1" -> 1. Ra1+ Kb8 2. Ra8# (or Kc6/Rb2)! Wait: 1. Ra1+ Kb8 2. Ra8# (forced M2!).
+        let rookMateIn2 = ChessBoardState(fen: "k7/8/1K6/8/8/8/8/1R6 w - - 0 1")!
+        for diff in [ChessDifficulty.intermediate, ChessDifficulty.advanced] {
+            let firstMove = ChessAI.bestMove(for: rookMateIn2, difficulty: diff)
+            #expect(firstMove != nil)
+            var afterFirst = rookMateIn2
+            #expect(afterFirst.makeMove(firstMove!))
+            // After Black's only legal reply Kb8, White must have mate-in-1!
+            let replies = afterFirst.legalMoves()
+            #expect(!replies.isEmpty)
+            for reply in replies {
+                var afterReply = afterFirst
+                #expect(afterReply.makeMove(reply))
+                let matingMove = ChessAI.bestMove(for: afterReply, difficulty: diff)
+                #expect(matingMove != nil)
+                #expect(afterReply.makeMove(matingMove!))
+                #expect(afterReply.status == .checkmate(winner: .light))
+            }
+        }
+
+        // 3. Free hanging Queen capture: White Queen undefended on d4, Black Bishop on g7 should take it (Bxd4)
+        let hangingQueen = ChessBoardState(fen: "r1bqk2r/ppppppbp/2n2np1/8/3Q4/2N2N2/PPPPPPPP/R1B1KB1R b KQkq - 0 5")!
+        for diff in [ChessDifficulty.intermediate, ChessDifficulty.advanced] {
+            let mv = ChessAI.bestMove(for: hangingQueen, difficulty: diff)
+            #expect(mv?.to == ChessSquare(algebraic: "d4")!)
+            #expect(mv?.capturedPiece?.kind == .queen)
+        }
+
+        // 4. Hard AI plays sound master opening from initial position
+        let start = ChessBoardState()
+        let gmOpening = ChessAI.bestMove(for: start, difficulty: .advanced)
+        #expect(gmOpening != nil)
+        let soundOpeningDestinations: Set<String> = ["e4", "d4", "c4", "f3"]
+        #expect(soundOpeningDestinations.contains(gmOpening!.to.algebraic))
+    }
+
+    @Test @MainActor func chessTwoPlayerModeAndUndoAcrossBothModes() async throws {
+        // 1. Two-player mode: both Cream and Brown take turns locally; Undo reverses 1 ply at a time
+        let session = ChessSessionEngine(difficulty: .intermediate, timeControl: .fiveMinutes)
+        #expect(!session.canUndo(mode: .twoPlayer))
+
+        let e2 = ChessSquare(algebraic: "e2")!
+        let e4 = ChessSquare(algebraic: "e4")!
+        let d7 = ChessSquare(algebraic: "d7")!
+        let d5 = ChessSquare(algebraic: "d5")!
+
+        let m1 = session.state.legalMoves(from: e2).first { $0.to == e4 }!
+        #expect(session.performMove(m1))
+        #expect(session.state.turn == .dark)
+        #expect(session.canUndo(mode: .twoPlayer))
+
+        let m2 = session.state.legalMoves(from: d7).first { $0.to == d5 }!
+        #expect(session.performMove(m2))
+        #expect(session.state.turn == .light)
+
+        // Undo in 2-player mode reverses ONLY Brown's d7-d5 move (1 ply)
+        #expect(session.undo(mode: .twoPlayer) == 1)
+        #expect(session.state.turn == .dark)
+        #expect(session.state.piece(at: d5) == nil)
+        #expect(session.state.piece(at: d7)?.kind == .pawn)
+        #expect(session.state.piece(at: e4)?.kind == .pawn)
+
+        // Second undo reverses Cream's e2-e4 move (1 ply)
+        #expect(session.undo(mode: .twoPlayer) == 1)
+        #expect(session.state.turn == .light)
+        #expect(session.state.piece(at: e4) == nil)
+        #expect(session.state.piece(at: e2)?.kind == .pawn)
+        #expect(!session.canUndo(mode: .twoPlayer))
+
+        // 2. AI Mode Undo when human plays Brown (.dark):
+        // AI opening move (1 ply) -> human cannot undo before playing; after human moves + AI replies (3 plies), undo rolls back 2 plies to Brown's turn
+        session.reset(difficulty: .advanced, timeControl: .untimed)
+        let aiOpen = session.state.legalMoves(from: e2).first { $0.to == e4 }!
+        #expect(session.performMove(aiOpen))
+        #expect(!session.canUndo(mode: .vsAI, humanColor: .dark))
+
+        let humanDark = session.state.legalMoves(from: d7).first { $0.to == d5 }!
+        #expect(session.performMove(humanDark))
+        #expect(session.canUndo(mode: .vsAI, humanColor: .dark))
+
+        let e4xd5 = session.state.legalMoves(from: e4).first { $0.to == d5 }!
+        #expect(session.performMove(e4xd5))
+        #expect(session.state.turn == .dark)
+
+        // Undo reverses AI's e4xd5 + Human's d7-d5 (2 plies), leaving AI's e2-e4 intact on Brown's turn!
+        #expect(session.undo(mode: .vsAI, humanColor: .dark) == 2)
+        #expect(session.state.turn == .dark)
+        #expect(session.state.piece(at: e4)?.kind == .pawn)
+        #expect(session.state.piece(at: d7)?.kind == .pawn)
+        #expect(session.state.piece(at: d5) == nil)
+        #expect(session.state.capturedByLight.isEmpty)
+        #expect(!session.canUndo(mode: .vsAI, humanColor: .dark))
+
+        // 3. ViewModel mode switching & two-player turn control
+        let vm = ChessViewModel()
+        vm.beginMatch(mode: .twoPlayer, difficulty: .advanced, playerColor: .dark, timeControl: .untimed)
+        #expect(vm.gameMode == .twoPlayer)
+        #expect(vm.humanColor == .light)
+        #expect(vm.activeControllableColor == .light)
+        #expect(!vm.isUndoAvailable)
+    }
+
     @Test func rushSpritesFlameBoostOrbAndContactCalibration() async throws {
         // 1. All 8 new spaceship sprites, 12 flame-boost sprites, and 8 asteroid sprites exist in Assets.xcassets
         for i in 0..<8 {
@@ -877,7 +1053,8 @@ struct GameCenterLeaderboardTests {
             (.pingPong, "com.gc.cheerup.pingpong.highscore", 7),
             (.gravity, "com.gc.cheerup.gravity.highscore", 88),
             (.rush, "com.gc.cheerup.rush.highscore", 54),
-            (.chess, "com.gc.cheerup.chess.wins", 3)
+            (.chess, "com.gc.cheerup.chess.wins", 3),
+            (.words, "com.gc.cheerup.words.highscore", 180)
         ]
 
         for (game, expectedID, score) in expected {
@@ -899,7 +1076,7 @@ struct GameCenterLeaderboardTests {
         let _: Result<Void, Error> = await withCheckedContinuation { continuation in
             manager.submitScore(0, for: .tap) { result in continuation.resume(returning: result) }
         }
-        #expect(recorder.entries.count == 5)
+        #expect(recorder.entries.count == 6)
 
         // Network failure completes gracefully and stores error without throwing
         failNetwork.set(true)
@@ -1115,3 +1292,156 @@ struct GameCenterLeaderboardTests {
         #expect(recorder.entries.last == SubmissionRecorder.Entry(score: expectedTapScore, leaderboardID: "com.gc.cheerup.tap.highscore"))
     }
 }
+
+// MARK: - WORDS Mini-Game Unit Tests
+
+struct WordsGameTests {
+
+    @Test func duplicateLettersAreEvaluatedAccurately() async throws {
+        // APPLE vs PUPPY -> P(present), U(absent), P(correct), P(absent), Y(absent)
+        let r1 = WordsEvaluator.evaluate(guess: "PUPPY", target: "APPLE")
+        #expect(r1 == [.present, .absent, .correct, .absent, .absent])
+
+        // CRANE vs EERIE -> single E at index 4 is exact match, so earlier E's at 0 and 1 must be .absent
+        let r2 = WordsEvaluator.evaluate(guess: "EERIE", target: "CRANE")
+        #expect(r2 == [.absent, .absent, .present, .absent, .correct])
+
+        // ROBOT vs FLOOR -> index 3 'O' is .correct; index 2 'O' matches first 'O' (.present); index 4 'R' is .present
+        let r3 = WordsEvaluator.evaluate(guess: "FLOOR", target: "ROBOT")
+        #expect(r3 == [.absent, .absent, .present, .correct, .present])
+
+        // SPEED vs ERASE -> index 0 'E' (.present), index 2 'A' (.absent), index 3 'S' (.present), index 4 'E' (.present)
+        let r4 = WordsEvaluator.evaluate(guess: "ERASE", target: "SPEED")
+        #expect(r4 == [.present, .absent, .absent, .present, .present])
+    }
+
+    @Test func scoringAndDictionaryIntegrity() async throws {
+        #expect(WordsEvaluator.points(forAttempt: 1, didWin: true) == 100)
+        #expect(WordsEvaluator.points(forAttempt: 2, didWin: true) == 80)
+        #expect(WordsEvaluator.points(forAttempt: 3, didWin: true) == 60)
+        #expect(WordsEvaluator.points(forAttempt: 4, didWin: true) == 40)
+        #expect(WordsEvaluator.points(forAttempt: 5, didWin: true) == 25)
+        #expect(WordsEvaluator.points(forAttempt: 6, didWin: true) == 10)
+        #expect(WordsEvaluator.points(forAttempt: 6, didWin: false) == 0)
+
+        let easySet = Set(WordsDictionary.easyAnswers)
+        let normalSet = Set(WordsDictionary.normalAnswers)
+        let hardSet = Set(WordsDictionary.hardAnswers)
+
+        #expect(easySet.count > 400)
+        #expect(normalSet.count > 500)
+        #expect(hardSet.count > 600)
+        #expect(easySet.isDisjoint(with: normalSet))
+        #expect(easySet.isDisjoint(with: hardSet))
+        #expect(normalSet.isDisjoint(with: hardSet))
+
+        // Every answer must be a valid accepted guess, and daily schedule must have 0 repeats
+        for w in WordsDictionary.easyAnswers + WordsDictionary.normalAnswers + WordsDictionary.hardAnswers {
+            #expect(w.count == 5)
+            #expect(WordsDictionary.isValidGuess(w))
+        }
+        #expect(Set(WordsDictionary.dailySchedule).count == WordsDictionary.dailySchedule.count)
+        #expect(WordsDictionary.isValidGuess("ABORT"))
+        #expect(WordsDictionary.isValidGuess("DEATH"))
+        #expect(!WordsDictionary.isValidGuess("ZXCVB"))
+    }
+
+    @Test func dailyStreaksReplayLockAndArcadeProgression() async throws {
+        let suiteName = "com.gc.cheerup.words.tests.\(UUID().uuidString)"
+        let testDefaults = UserDefaults(suiteName: suiteName)!
+        defer { testDefaults.removePersistentDomain(forName: suiteName) }
+
+        let persistence = WordsPersistence(defaults: testDefaults, keyPrefix: "test.words.")
+        let engine = WordsSessionEngine(persistence: persistence, reportToGlobalManagers: false)
+
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 0)!
+        let day1 = cal.date(from: DateComponents(year: 2026, month: 11, day: 25, hour: 12))!
+        let day2 = cal.date(from: DateComponents(year: 2026, month: 11, day: 26, hour: 12))!
+        let day4 = cal.date(from: DateComponents(year: 2026, month: 11, day: 28, hour: 12))!
+
+        // Day 1: Solve on attempt 1 -> +100 daily points, streak = 1
+        engine.startDailyChallenge(now: day1, calendar: cal)
+        let d1Word = engine.targetWord
+        for ch in d1Word { engine.appendLetter(ch) }
+        let res1 = engine.submitCurrentGuess(now: day1, calendar: cal)
+        if case .failure(let err) = res1 { Issue.record("Unexpected error: \(err)") }
+        #expect(engine.stats.dailyChallengePoints == 100)
+        #expect(engine.stats.currentDailyStreak == 1)
+
+        // Re-opening same day restores completed state and blocks farming extra points
+        engine.startDailyChallenge(now: day1, calendar: cal)
+        #expect(engine.isDailyAlreadyCompletedPriorToOpen)
+        #expect(engine.status == .won(attempts: 1, pointsEarned: 100))
+        for ch in d1Word { engine.appendLetter(ch) }
+        #expect(engine.submitCurrentGuess(now: day1, calendar: cal) == .failure(.roundAlreadyFinished))
+        #expect(engine.stats.dailyChallengePoints == 100)
+
+        // Day 2 (consecutive): Solve on attempt 1 -> +100 daily points (200 total), daily streak = 2
+        engine.startDailyChallenge(now: day2, calendar: cal)
+        #expect(engine.targetWord != d1Word)
+        for ch in engine.targetWord { engine.appendLetter(ch) }
+        _ = engine.submitCurrentGuess(now: day2, calendar: cal)
+        #expect(engine.stats.dailyChallengePoints == 200)
+        #expect(engine.stats.currentDailyStreak == 2)
+        #expect(engine.stats.longestDailyStreak == 2)
+
+        // Day 4 (missed Day 3): streak resets to 0 on open, then becomes 1 on win
+        engine.startDailyChallenge(now: day4, calendar: cal)
+        #expect(engine.stats.currentDailyStreak == 0)
+        for ch in engine.targetWord { engine.appendLetter(ch) }
+        _ = engine.submitCurrentGuess(now: day4, calendar: cal)
+        #expect(engine.stats.currentDailyStreak == 1)
+        #expect(engine.stats.longestDailyStreak == 2)
+
+        // Arcade Mode accumulates points across consecutive rounds & handles timer expiry
+        engine.startArcadeRun(difficulty: .normal, timed: true, overrideWord: "CRANE")
+        for ch in "SHINE" { engine.appendLetter(ch) }
+        _ = engine.submitCurrentGuess()
+        for ch in "CRANE" { engine.appendLetter(ch) }
+        _ = engine.submitCurrentGuess() // Attempt 2 = 80 pts
+        #expect(engine.arcadeScore == 80)
+
+        engine.advanceNextArcadeRound(overrideWord: "SPARK")
+        #expect(engine.arcadeRound == 2)
+        #expect(engine.tickTimer(elapsed: 200.0))
+        #expect(engine.status == .lost(answer: "SPARK"))
+    }
+
+    @Test func cluesAndExtraGuessExtendAndAssistRound() async throws {
+        let suiteName = "com.gc.cheerup.words.clues.\(UUID().uuidString)"
+        let testDefaults = UserDefaults(suiteName: suiteName)!
+        defer { testDefaults.removePersistentDomain(forName: suiteName) }
+
+        let persistence = WordsPersistence(defaults: testDefaults, keyPrefix: "test.clues.")
+        let engine = WordsSessionEngine(persistence: persistence, reportToGlobalManagers: false)
+
+        engine.startArcadeRun(difficulty: .normal, timed: false, overrideWord: "ABORT")
+        let clue = engine.revealNextClue()
+        #expect(clue != nil)
+        if let clue {
+            let chars = Array("ABORT")
+            #expect(clue.letter == chars[clue.index])
+            #expect(engine.keyboardStates[clue.letter] == .correct)
+        }
+
+        // Exhaust 6 wrong guesses with deferLossForExtraGuessOffer -> enters awaitingExtraGuessOffer
+        for _ in 0..<6 {
+            for ch in "CRANE" { engine.appendLetter(ch) }
+            _ = engine.submitCurrentGuess(deferLossForExtraGuessOffer: true)
+        }
+        #expect(engine.status == .awaitingExtraGuessOffer)
+        #expect(engine.canGrantExtraGuess)
+
+        // Grant +1 guess -> expands board to 7, then win on attempt 7!
+        #expect(engine.grantExtraGuess())
+        #expect(engine.maxAttemptsForCurrentRound == 7)
+        #expect(engine.status == .playing)
+        #expect(!engine.canGrantExtraGuess)
+
+        for ch in "ABORT" { engine.appendLetter(ch) }
+        _ = engine.submitCurrentGuess(deferLossForExtraGuessOffer: true)
+        #expect(engine.status == .won(attempts: 7, pointsEarned: 5))
+    }
+}
+

@@ -18,9 +18,18 @@ final class WheelsEngine {
     // Result & Interactive States
     var selectedOutcome: WheelOutcome?
     var showResultSheet: Bool = false
+    var isShowingConsequence: Bool = false
     var countdownRemaining: Int = 0
     var isTimerActive: Bool = false
     var isFlipped: Bool = false // For the "Upside Down" chaos effect!
+
+    // Progressive Intensity & No-Repeat Session Tracking
+    var sessionSpinCount: Int = 0
+    var currentHeatLevel: WheelHeatLevel {
+        WheelHeatLevel.forSessionSpin(sessionSpinCount)
+    }
+    private var recentOutcomeTitles: [String] = []
+    private let noRepeatWindow = 32
 
     // Confetti Particles
     var particles: [WheelsConfettiParticle] = []
@@ -45,7 +54,28 @@ final class WheelsEngine {
 
     func resetSpinCount() {
         spinCount = 0
+        sessionSpinCount = 0
+        recentOutcomeTitles.removeAll()
         UserDefaults.standard.set(0, forKey: Self.spinCountKey)
+    }
+
+    func resetSessionHeat() {
+        sessionSpinCount = 0
+        HapticsManager.shared.selection()
+    }
+
+    /// Reveals the funny backup consequence when a player refuses a Dare or Consequence card.
+    func revealConsequence() {
+        guard let outcome = selectedOutcome, outcome.hasConsequence, !isShowingConsequence else { return }
+        withAnimation(.spring(response: 0.35, dampingFraction: 0.72)) {
+            isShowingConsequence = true
+        }
+        isTimerActive = false
+        mascotMood = .sus
+        speechText = WheelsData.consequenceLines.randomElement() ?? "Chickened out?! Consequence unlocked!"
+        AudioManager.shared.play(.switchOff)
+        HapticsManager.shared.heavyImpact()
+        spawnConfetti(count: 28)
     }
 
     // MARK: - Spin Trigger
@@ -59,12 +89,13 @@ final class WheelsEngine {
 
         // Close existing sheet & reset flags
         showResultSheet = false
+        isShowingConsequence = false
         isFlipped = false
         isTimerActive = false
         countdownRemaining = 0
         lastFrameDate = nil
 
-        // Select outcome by probability weights
+        // Select outcome with progressive intensity escalation & anti-repeat memory
         let outcome = pickOutcome()
         selectedOutcome = outcome
 
@@ -184,6 +215,7 @@ final class WheelsEngine {
         guard let outcome = selectedOutcome else { return }
 
         spinCount += 1
+        sessionSpinCount += 1
         UserDefaults.standard.set(spinCount, forKey: Self.spinCountKey)
         let shouldShowAd = (spinCount % 5 == 0)
 
@@ -284,12 +316,80 @@ final class WheelsEngine {
         particles.append(contentsOf: newParticles)
     }
 
-    // MARK: - Weighted Random Selector
+    // MARK: - Progressive Escalation & No-Repeat Outcome Selector
+
     private func pickOutcome() -> WheelOutcome {
-        // Odds: 50% Happy, 50% Chaos / Dares / Challenges
-        let roll = Int.random(in: 1...100)
-        let category: WheelOutcomeType = roll <= 50 ? .happy : .chaos
-        let candidates = WheelsData.outcomes.filter { $0.type == category }
-        return candidates.randomElement() ?? WheelsData.outcomes[0]
+        let heat = currentHeatLevel
+
+        // Preserve Happy & Chaos wheel duality while escalating chaos odds as the session heats up
+        let happyThreshold: Int
+        let preferredIntensityRange: ClosedRange<Int>
+        switch heat {
+        case .warmUp:
+            happyThreshold = 55
+            preferredIntensityRange = 1...2
+        case .spicy:
+            happyThreshold = 42
+            preferredIntensityRange = 2...3
+        case .wild:
+            happyThreshold = 30
+            preferredIntensityRange = 2...4
+        case .unhinged:
+            happyThreshold = 20
+            preferredIntensityRange = 3...4
+        }
+
+        let targetType: WheelOutcomeType = Int.random(in: 1...100) <= happyThreshold ? .happy : .chaos
+        let recentSet = Set(recentOutcomeTitles)
+
+        // 1. Prefer fresh outcomes matching both target wheel type & current heat band
+        var pool = WheelsData.outcomes.filter {
+            $0.type == targetType
+                && preferredIntensityRange.contains($0.intensity)
+                && !recentSet.contains($0.titleEn)
+        }
+
+        // 2. Fallback: any fresh outcome in the current heat band (so Unhinged always stays wild)
+        if pool.isEmpty {
+            pool = WheelsData.outcomes.filter {
+                preferredIntensityRange.contains($0.intensity) && !recentSet.contains($0.titleEn)
+            }
+        }
+
+        // 3. Fallback: any fresh outcome across all categories
+        if pool.isEmpty {
+            pool = WheelsData.outcomes.filter { !recentSet.contains($0.titleEn) }
+        }
+
+        // 4. Final fallback: full catalog
+        if pool.isEmpty {
+            pool = WheelsData.outcomes
+        }
+
+        // Weighted pick giving slightly higher odds to higher-intensity dares at higher heat
+        let totalWeight = pool.reduce(0) { acc, item in
+            let heatBonus = (item.intensity == heat.rawValue) ? 6 : 0
+            return acc + max(1, item.weight + heatBonus)
+        }
+
+        var chosen = pool[0]
+        if totalWeight > 0 {
+            var ticket = Int.random(in: 0..<totalWeight)
+            for item in pool {
+                let heatBonus = (item.intensity == heat.rawValue) ? 6 : 0
+                let w = max(1, item.weight + heatBonus)
+                if ticket < w {
+                    chosen = item
+                    break
+                }
+                ticket -= w
+            }
+        }
+
+        recentOutcomeTitles.append(chosen.titleEn)
+        if recentOutcomeTitles.count > noRepeatWindow {
+            recentOutcomeTitles.removeFirst(recentOutcomeTitles.count - noRepeatWindow)
+        }
+        return chosen
     }
 }

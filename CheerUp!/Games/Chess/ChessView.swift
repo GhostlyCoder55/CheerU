@@ -10,6 +10,7 @@ final class ChessViewModel: ChessSceneDelegate {
     private(set) var engine = ChessSessionEngine(difficulty: .intermediate, timeControl: .untimed)
     let scene: ChessScene
 
+    var gameMode: ChessGameMode = .vsAI
     var difficulty: ChessDifficulty = .intermediate
     var humanColor: PieceColor = .light
     var timeControl: ChessTimeControl = .untimed
@@ -25,6 +26,15 @@ final class ChessViewModel: ChessSceneDelegate {
     var turn: PieceColor = .light
     var lastMoveNotation: String = ""
     var fullMoveNumber: Int = 1
+    var canUndoHistory: Bool = false
+
+    var activeControllableColor: PieceColor {
+        gameMode == .twoPlayer ? turn : humanColor
+    }
+
+    var isUndoAvailable: Bool {
+        gameMode == .vsAI && canUndoHistory && !isAnimating && !status.isTerminal && pendingPromotion == nil && !showModeSetup && !isPaused
+    }
 
     var whiteTimeRemaining: TimeInterval = 0
     var blackTimeRemaining: TimeInterval = 0
@@ -103,11 +113,19 @@ final class ChessViewModel: ChessSceneDelegate {
             scene.clearSelectionAndMarkers()
             syncPublishedState()
             recordOutcomeIfNeeded(winner: winner)
-            AudioManager.shared.play(winner == humanColor ? .win : .error)
-            mascotMood = winner == humanColor ? .party : .sad
-            speechText = winner == humanColor
-                ? LanguageManager.shared.tr("Opponent's clock ran out! Victory!", "Temps adverse écoulé ! Victoire !", "¡Tiempo rival agotado! ¡Victoria!")
-                : LanguageManager.shared.tr("Out of time! Better luck next game.", "Temps écoulé ! Retentez votre chance.", "¡Sin tiempo! Inténtalo de nuevo.")
+            if gameMode == .twoPlayer {
+                AudioManager.shared.play(.win)
+                mascotMood = .party
+                speechText = winner == .light
+                    ? LanguageManager.shared.tr("Brown ran out of time! Cream wins!", "Temps des Bruns écoulé ! Victoire Crème !", "¡Tiempo de Marrón agotado! ¡Gana Crema!")
+                    : LanguageManager.shared.tr("Cream ran out of time! Brown wins!", "Temps des Crèmes écoulé ! Victoire Brun !", "¡Tiempo de Crema agotado! ¡Gana Marrón!")
+            } else {
+                AudioManager.shared.play(winner == humanColor ? .win : .error)
+                mascotMood = winner == humanColor ? .party : .sad
+                speechText = winner == humanColor
+                    ? LanguageManager.shared.tr("Opponent's clock ran out! Victory!", "Temps adverse écoulé ! Victoire !", "¡Tiempo rival agotado! ¡Victoria!")
+                    : LanguageManager.shared.tr("Out of time! Better luck next game.", "Temps écoulé ! Retentez votre chance.", "¡Sin tiempo! Inténtalo de nuevo.")
+            }
             presentEndOfSessionAdIfNeeded()
         } else {
             whiteTimeRemaining = engine.whiteTimeRemaining
@@ -117,12 +135,18 @@ final class ChessViewModel: ChessSceneDelegate {
 
     // MARK: - Match Setup & Game Controls
 
-    func beginMatch(difficulty: ChessDifficulty, playerColor: PieceColor, timeControl: ChessTimeControl) {
+    func beginMatch(
+        mode: ChessGameMode = .vsAI,
+        difficulty: ChessDifficulty,
+        playerColor: PieceColor,
+        timeControl: ChessTimeControl
+    ) {
+        self.gameMode = mode
         self.difficulty = difficulty
-        self.humanColor = playerColor
+        self.humanColor = mode == .twoPlayer ? .light : playerColor
         self.timeControl = timeControl
         self.showModeSetup = false
-        startNewGame(difficulty: difficulty, playerColor: playerColor, timeControl: timeControl)
+        startNewGame(mode: mode, difficulty: difficulty, playerColor: self.humanColor, timeControl: timeControl)
     }
 
     func openModeSetup() {
@@ -140,14 +164,22 @@ final class ChessViewModel: ChessSceneDelegate {
         showModeSetup = true
     }
 
-    func startNewGame(difficulty: ChessDifficulty? = nil, playerColor: PieceColor? = nil, timeControl: ChessTimeControl? = nil) {
+    func startNewGame(
+        mode: ChessGameMode? = nil,
+        difficulty: ChessDifficulty? = nil,
+        playerColor: PieceColor? = nil,
+        timeControl: ChessTimeControl? = nil
+    ) {
         cancelAI()
         sessionToken = UUID()
+        if let mode { self.gameMode = mode }
         if let difficulty { self.difficulty = difficulty }
         if let playerColor { self.humanColor = playerColor }
         if let timeControl { self.timeControl = timeControl }
 
-        scene.playerColor = self.humanColor
+        let effectiveBoardColor: PieceColor = self.gameMode == .twoPlayer ? .light : self.humanColor
+        scene.gameMode = self.gameMode
+        scene.playerColor = effectiveBoardColor
         isPaused = false
         scene.isGamePaused = false
         hasPresentedEndOfSessionAd = false
@@ -165,7 +197,13 @@ final class ChessViewModel: ChessSceneDelegate {
         syncPublishedState()
 
         mascotMood = .happy
-        if self.humanColor == .light {
+        if self.gameMode == .twoPlayer {
+            speechText = LanguageManager.shared.tr(
+                "Two-player match! Cream moves first!",
+                "Match à 2 joueurs ! Trait aux Crèmes !",
+                "¡Partida de 2 jugadores! ¡Mueven Crema!"
+            )
+        } else if self.humanColor == .light {
             speechText = LanguageManager.shared.tr(
                 "Tap or drag any cream piece to make your move!",
                 "Touchez ou glissez une pièce crème pour jouer !",
@@ -180,6 +218,40 @@ final class ChessViewModel: ChessSceneDelegate {
             scheduleAIMove()
         }
         HapticsManager.shared.selection()
+    }
+
+    /// Reverses the last move (2 plies in AI mode so both player & AI reply roll back; 1 ply in 2-player mode).
+    func undoMove() {
+        guard isUndoAvailable else { return }
+        cancelAI()
+        sessionToken = UUID()
+
+        let undone = engine.undo(mode: gameMode, humanColor: humanColor)
+        guard undone > 0 else { return }
+
+        selectedSquare = nil
+        highlightedMoves = []
+        pendingPromotion = nil
+        calloutText = nil
+        isAnimating = false
+        lastTickDate = Date()
+        scene.syncBoardImmediately(from: engine.state)
+        syncPublishedState()
+
+        AudioManager.shared.play(.switchOff)
+        HapticsManager.shared.selection()
+        mascotMood = .happy
+        if gameMode == .twoPlayer {
+            speechText = turn == .light
+                ? LanguageManager.shared.tr("Move undone! Cream to move.", "Coup annulé ! Trait aux Crèmes.", "¡Jugada deshecha! Mueven Crema.")
+                : LanguageManager.shared.tr("Move undone! Brown to move.", "Coup annulé ! Trait aux Bruns.", "¡Jugada deshecha! Mueven Marrón.")
+        } else {
+            speechText = LanguageManager.shared.tr(
+                "Move undone! Try a fresh strategy.",
+                "Coup annulé ! Essayez une autre idée.",
+                "¡Jugada deshecha! Prueba otra estrategia."
+            )
+        }
     }
 
     func selectPromotion(_ move: ChessMove) {
@@ -207,7 +279,8 @@ final class ChessViewModel: ChessSceneDelegate {
 
     func chessSceneDidDragPiece(from: ChessSquare, to: ChessSquare) -> Bool {
         guard !showModeSetup, !isAnimating, !isThinking, !isPaused, pendingPromotion == nil else { return false }
-        guard !status.isTerminal, turn == humanColor else { return false }
+        let moverColor = activeControllableColor
+        guard !status.isTerminal, turn == moverColor else { return false }
 
         let legal = engine.state.legalMoves(from: from).filter { matchesMoveDestination($0, targetSquare: to) }
         guard !legal.isEmpty else { return false }
@@ -218,7 +291,7 @@ final class ChessViewModel: ChessSceneDelegate {
 
         if legal.count > 1, legal.allSatisfy({ $0.promotion != nil }) {
             scene.syncBoardImmediately(from: engine.state)
-            pendingPromotion = PendingPromotion(from: from, to: to, color: humanColor, options: legal)
+            pendingPromotion = PendingPromotion(from: from, to: to, color: moverColor, options: legal)
             AudioManager.shared.play(.tap)
             return true
         } else if let move = legal.first {
@@ -230,7 +303,8 @@ final class ChessViewModel: ChessSceneDelegate {
 
     private func handleBoardTap(_ square: ChessSquare) {
         guard !showModeSetup, !isAnimating, !isThinking, !isPaused, pendingPromotion == nil else { return }
-        guard !status.isTerminal, turn == humanColor else { return }
+        let moverColor = activeControllableColor
+        guard !status.isTerminal, turn == moverColor else { return }
 
         if let _ = selectedSquare {
             let matchingMoves = highlightedMoves.filter { matchesMoveDestination($0, targetSquare: square) }
@@ -242,7 +316,7 @@ final class ChessViewModel: ChessSceneDelegate {
                     pendingPromotion = PendingPromotion(
                         from: matchingMoves[0].from,
                         to: square,
-                        color: humanColor,
+                        color: moverColor,
                         options: matchingMoves
                     )
                     AudioManager.shared.play(.tap)
@@ -256,14 +330,14 @@ final class ChessViewModel: ChessSceneDelegate {
             }
         }
 
-        if let tappedPiece = engine.state.piece(at: square), tappedPiece.color == humanColor {
+        if let tappedPiece = engine.state.piece(at: square), tappedPiece.color == moverColor {
             let legal = engine.state.legalMoves(from: square)
             if legal.isEmpty {
                 selectedSquare = nil
                 highlightedMoves = []
                 scene.clearSelectionAndMarkers()
-                let inCheck = engine.state.isKingInCheck(for: humanColor)
-                let kingSq = engine.state.kingSquare(for: humanColor)
+                let inCheck = engine.state.isKingInCheck(for: moverColor)
+                let kingSq = engine.state.kingSquare(for: moverColor)
                 scene.nudgeBlockedPiece(pieceID: tappedPiece.id, kingSquare: inCheck ? kingSq : nil)
                 mascotMood = .wow
                 speechText = inCheck
@@ -298,7 +372,7 @@ final class ChessViewModel: ChessSceneDelegate {
     // MARK: - Move Execution & AI Pipeline
 
     private func recordOutcomeIfNeeded(winner: PieceColor?) {
-        guard !hasRecordedOutcomeForMatch else { return }
+        guard gameMode == .vsAI, !hasRecordedOutcomeForMatch else { return }
         hasRecordedOutcomeForMatch = true
         gamesWon = ScoreManager.shared.recordChessOutcome(winner: winner, humanColor: humanColor)
     }
@@ -322,7 +396,7 @@ final class ChessViewModel: ChessSceneDelegate {
             if postState.status.isTerminal {
                 self.recordOutcomeIfNeeded(winner: postState.status.winner)
                 self.presentEndOfSessionAdIfNeeded()
-            } else if postState.turn != self.humanColor {
+            } else if self.gameMode == .vsAI && postState.turn != self.humanColor {
                 self.scheduleAIMove()
             }
         }
@@ -388,6 +462,7 @@ final class ChessViewModel: ChessSceneDelegate {
         lastMoveNotation = engine.state.lastMove?.notation ?? ""
         whiteTimeRemaining = engine.whiteTimeRemaining
         blackTimeRemaining = engine.blackTimeRemaining
+        canUndoHistory = engine.canUndo(mode: gameMode, humanColor: humanColor)
     }
 
     private func triggerCallout(_ text: String, color: Color) {
@@ -408,13 +483,20 @@ final class ChessViewModel: ChessSceneDelegate {
     }
 
     private func updateMascotAndCallout(for move: ChessMove, status: ChessGameStatus, byHuman: Bool) {
+        let isTwoPlayer = (gameMode == .twoPlayer)
         switch status {
         case .checkmate(let winner):
+            let positiveColor = isTwoPlayer || winner == humanColor
             triggerCallout(
                 LanguageManager.shared.tr("CHECKMATE!", "ÉCHEC ET MAT !", "¡JAQUE MATE!"),
-                color: winner == humanColor ? Color(hex: 0xF3DDB0) : CheerUpColors.Tap.red
+                color: positiveColor ? Color(hex: 0xF3DDB0) : CheerUpColors.Tap.red
             )
-            if winner == humanColor {
+            if isTwoPlayer {
+                mascotMood = .party
+                speechText = winner == .light
+                    ? LanguageManager.shared.tr("CHECKMATE! Cream wins the match!", "ÉCHEC ET MAT ! Les Crèmes gagnent !", "¡JAQUE MATE! ¡Ganan las Crema!")
+                    : LanguageManager.shared.tr("CHECKMATE! Brown wins the match!", "ÉCHEC ET MAT ! Les Bruns gagnent !", "¡JAQUE MATE! ¡Ganan las Marrón!")
+            } else if winner == humanColor {
                 mascotMood = .party
                 speechText = LanguageManager.shared.tr("CHECKMATE! Brilliant victory!", "ÉCHEC ET MAT ! Magnifique victoire !", "¡JAQUE MATE! ¡Victoria brillante!")
             } else {
@@ -422,15 +504,26 @@ final class ChessViewModel: ChessSceneDelegate {
                 speechText = LanguageManager.shared.tr("Checkmate! Rematch anytime!", "Échec et mat ! On prend la revanche ?", "¡Jaque mate! ¿Revancha cuando quieras?")
             }
         case .check(let victimColor):
-            let aiInCheck = victimColor != humanColor
-            triggerCallout(
-                LanguageManager.shared.tr("CHECK!", "ÉCHEC !", "¡JAQUE!"),
-                color: aiInCheck ? Color(hex: 0x2EDB8A) : CheerUpColors.Tap.red
-            )
-            mascotMood = aiInCheck ? .party : .wow
-            speechText = aiInCheck
-                ? LanguageManager.shared.tr("Nice check! Keep up the pressure!", "Joli échec ! Maintenez la pression !", "¡Buen jaque! ¡Sigue presionando!")
-                : LanguageManager.shared.tr("Watch out — your King is in check!", "Attention — votre Roi est en échec !", "¡Cuidado! ¡Tu Rey está en jaque!")
+            if isTwoPlayer {
+                triggerCallout(
+                    LanguageManager.shared.tr("CHECK!", "ÉCHEC !", "¡JAQUE!"),
+                    color: CheerUpColors.Tap.red
+                )
+                mascotMood = .wow
+                speechText = victimColor == .light
+                    ? LanguageManager.shared.tr("Cream's King is in check!", "Le Roi Crème est en échec !", "¡El Rey Crema está en jaque!")
+                    : LanguageManager.shared.tr("Brown's King is in check!", "Le Roi Brun est en échec !", "¡El Rey Marrón está en jaque!")
+            } else {
+                let aiInCheck = victimColor != humanColor
+                triggerCallout(
+                    LanguageManager.shared.tr("CHECK!", "ÉCHEC !", "¡JAQUE!"),
+                    color: aiInCheck ? Color(hex: 0x2EDB8A) : CheerUpColors.Tap.red
+                )
+                mascotMood = aiInCheck ? .party : .wow
+                speechText = aiInCheck
+                    ? LanguageManager.shared.tr("Nice check! Keep up the pressure!", "Joli échec ! Maintenez la pression !", "¡Buen jaque! ¡Sigue presionando!")
+                    : LanguageManager.shared.tr("Watch out — your King is in check!", "Attention — votre Roi est en échec !", "¡Cuidado! ¡Tu Rey está en jaque!")
+            }
         case .stalemate:
             triggerCallout(LanguageManager.shared.tr("STALEMATE", "PAT", "AHOGADO"), color: CheerUpColors.lightGrey)
             mascotMood = .sus
@@ -445,8 +538,8 @@ final class ChessViewModel: ChessSceneDelegate {
                     LanguageManager.shared.tr("PROMOTION!", "PROMOTION !", "¡CORONACIÓN!"),
                     color: Color(hex: 0xF3DDB0)
                 )
-                mascotMood = byHuman ? .party : .wow
-                speechText = byHuman
+                mascotMood = (isTwoPlayer || byHuman) ? .party : .wow
+                speechText = (isTwoPlayer || byHuman)
                     ? LanguageManager.shared.tr("Pawn promoted! Royal power unlocked!", "Pion promu ! Puissance royale !", "¡Peón coronado! ¡Nuevo poder real!")
                     : LanguageManager.shared.tr("Whoa! Opponent promoted a pawn!", "Oh ! L'adversaire a promu un pion !", "¡Vaya! ¡El rival coronó un peón!")
             } else if move.isCastling {
@@ -463,18 +556,30 @@ final class ChessViewModel: ChessSceneDelegate {
             } else if let cap = move.capturedPiece {
                 if cap.kind.value >= 5 {
                     triggerCallout(
-                        byHuman
+                        (isTwoPlayer || byHuman)
                             ? LanguageManager.shared.tr("BIG CAPTURE!", "GROSSE PRISE !", "¡GRAN CAPTURA!")
                             : LanguageManager.shared.tr("WATCH OUT!", "ATTENTION !", "¡CUIDADO!"),
-                        color: byHuman ? Color(hex: 0xF3DDB0) : CheerUpColors.Tap.red
+                        color: (isTwoPlayer || byHuman) ? Color(hex: 0xF3DDB0) : CheerUpColors.Tap.red
                     )
                 }
-                mascotMood = byHuman ? .party : .dizzy
-                speechText = byHuman
-                    ? (cap.kind.value >= 5
-                       ? LanguageManager.shared.tr("Huge capture! What a strike!", "Prise énorme ! Quel coup !", "¡Gran captura! ¡Vaya golpe!")
-                       : LanguageManager.shared.tr("Clean capture! Material up!", "Jolie prise !", "¡Buena captura!"))
-                    : LanguageManager.shared.tr("Ouch! Careful on the next move!", "Aïe ! Attention au prochain coup !", "¡Ay! ¡Ojo en la siguiente jugada!")
+                if isTwoPlayer {
+                    mascotMood = .party
+                    speechText = turn == .light
+                        ? LanguageManager.shared.tr("Sharp capture! Cream's turn!", "Belle prise ! Aux Crèmes !", "¡Buena captura! ¡Turno de Crema!")
+                        : LanguageManager.shared.tr("Sharp capture! Brown's turn!", "Belle prise ! Aux Bruns !", "¡Buena captura! ¡Turno de Marrón!")
+                } else {
+                    mascotMood = byHuman ? .party : .dizzy
+                    speechText = byHuman
+                        ? (cap.kind.value >= 5
+                           ? LanguageManager.shared.tr("Huge capture! What a strike!", "Prise énorme ! Quel coup !", "¡Gran captura! ¡Vaya golpe!")
+                           : LanguageManager.shared.tr("Clean capture! Material up!", "Jolie prise !", "¡Buena captura!"))
+                        : LanguageManager.shared.tr("Ouch! Careful on the next move!", "Aïe ! Attention au prochain coup !", "¡Ay! ¡Ojo en la siguiente jugada!")
+                }
+            } else if isTwoPlayer {
+                mascotMood = .happy
+                speechText = turn == .light
+                    ? LanguageManager.shared.tr("Cream to move! Spot the best line.", "Trait aux Crèmes ! À vous de jouer.", "¡Mueven Crema! Busca la mejor jugada.")
+                    : LanguageManager.shared.tr("Brown to move! Counter with style.", "Trait aux Bruns ! À vous de jouer.", "¡Mueven Marrón! Responde con estilo.")
             } else if byHuman {
                 mascotMood = .happy
                 speechText = LanguageManager.shared.tr("Thinking of a reply...", "Réflexion en cours...", "Pensando respuesta...")
@@ -499,6 +604,7 @@ struct ChessView: View {
     let onExit: () -> Void
 
     @State private var viewModel = ChessViewModel()
+    @State private var selectedGameMode: ChessGameMode = .vsAI
     @State private var selectedDifficulty: ChessDifficulty = .intermediate
     @State private var selectedPlayerColor: PieceColor = .light
     @State private var selectedTimeControl: ChessTimeControl = .untimed
@@ -641,12 +747,16 @@ struct ChessView: View {
 
             Spacer()
 
-            // Active Match Mode Pill (e.g. "CHESS • Intermediate")
+            // Active Match Mode Pill (e.g. "CHESS • Hard" or "CHESS • 2 Players")
             HStack(spacing: 6) {
-                Image(systemName: "crown.fill")
+                Image(systemName: viewModel.gameMode == .twoPlayer ? "person.2.fill" : "crown.fill")
                     .font(.system(size: 11, weight: .bold))
                     .foregroundStyle(Color(hex: 0xF3DDB0))
-                Text("CHESS • \(viewModel.difficulty.localizedTitle)")
+                Text(
+                    viewModel.gameMode == .twoPlayer
+                        ? "CHESS • \(ChessGameMode.twoPlayer.localizedTitle)"
+                        : "CHESS • \(difficultyTitle(viewModel.difficulty))"
+                )
                     .font(.system(size: 12, weight: .black, design: .rounded))
                     .foregroundStyle(CheerUpColors.lightGrey)
                 if viewModel.timeControl != .untimed {
@@ -702,18 +812,18 @@ struct ChessView: View {
             )
 
             if viewModel.timeControl.initialSeconds != nil {
-                let opponentColor = viewModel.humanColor.opponent
-                let playerColor = viewModel.humanColor
+                let bottomColor: PieceColor = viewModel.gameMode == .twoPlayer ? .light : viewModel.humanColor
+                let topColor: PieceColor = bottomColor.opponent
                 VStack(spacing: 3) {
                     clockPill(
-                        time: viewModel.formattedClock(opponentColor == .dark ? viewModel.blackTimeRemaining : viewModel.whiteTimeRemaining),
-                        active: viewModel.turn == opponentColor && !viewModel.status.isTerminal,
-                        isDarkPiece: opponentColor == .dark
+                        time: viewModel.formattedClock(topColor == .dark ? viewModel.blackTimeRemaining : viewModel.whiteTimeRemaining),
+                        active: viewModel.turn == topColor && !viewModel.status.isTerminal,
+                        isDarkPiece: topColor == .dark
                     )
                     clockPill(
-                        time: viewModel.formattedClock(playerColor == .dark ? viewModel.blackTimeRemaining : viewModel.whiteTimeRemaining),
-                        active: viewModel.turn == playerColor && !viewModel.status.isTerminal,
-                        isDarkPiece: playerColor == .dark
+                        time: viewModel.formattedClock(bottomColor == .dark ? viewModel.blackTimeRemaining : viewModel.whiteTimeRemaining),
+                        active: viewModel.turn == bottomColor && !viewModel.status.isTerminal,
+                        isDarkPiece: bottomColor == .dark
                     )
                 }
             }
@@ -742,10 +852,10 @@ struct ChessView: View {
         )
     }
 
-    // MARK: - Bottom Status & New Match Bar
+    // MARK: - Bottom Status, Undo & New Match Bar
 
     private var bottomActionBar: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 8) {
             // Turn / Notation Pill
             HStack(spacing: 6) {
                 if viewModel.isThinking {
@@ -762,31 +872,62 @@ struct ChessView: View {
                     .font(.system(size: 12, weight: .bold, design: .rounded))
                     .foregroundStyle(CheerUpColors.lightGrey)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.8)
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, 11)
             .padding(.vertical, 8)
             .background(CheerUpColors.darkBlue.opacity(0.92))
             .clipShape(Capsule())
             .overlay(Capsule().stroke(CheerUpColors.blueGrey.opacity(0.6), lineWidth: 1))
 
-            Spacer()
+            Spacer(minLength: 4)
 
-            // New Match / Restart Button (opens difficulty, side & clock selection)
+            // Undo Move Button (AI mode only — hidden in local 2-Player PvP)
+            if viewModel.gameMode == .vsAI {
+                Button(action: {
+                    viewModel.undoMove()
+                }) {
+                    HStack(spacing: 5) {
+                        Image(systemName: "arrow.uturn.backward")
+                            .font(.system(size: 12, weight: .bold))
+                        Text(LanguageManager.shared.tr("Undo", "Annuler", "Deshacer"))
+                            .font(.system(size: 12.5, weight: .bold, design: .rounded))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(viewModel.isUndoAvailable ? CheerUpColors.lightGrey : CheerUpColors.mutedSilver.opacity(0.5))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(viewModel.isUndoAvailable ? CheerUpColors.blueGrey.opacity(0.85) : CheerUpColors.darkBlue.opacity(0.92))
+                    .clipShape(Capsule())
+                    .overlay(
+                        Capsule().stroke(
+                            viewModel.isUndoAvailable ? CheerUpColors.lightGrey.opacity(0.45) : CheerUpColors.blueGrey.opacity(0.4),
+                            lineWidth: 1.2
+                        )
+                    )
+                }
+                .disabled(!viewModel.isUndoAvailable)
+                .opacity(viewModel.isUndoAvailable ? 1.0 : 0.55)
+            }
+
+            // New Match Button (opens mode, difficulty, side & clock selection)
             Button(action: {
                 HapticsManager.shared.selection()
+                selectedGameMode = viewModel.gameMode
                 selectedDifficulty = viewModel.difficulty
                 selectedPlayerColor = viewModel.humanColor
                 selectedTimeControl = viewModel.timeControl
                 viewModel.openModeSetup()
             }) {
-                HStack(spacing: 6) {
+                HStack(spacing: 5) {
                     Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 13, weight: .bold))
-                    Text(LanguageManager.shared.tr("New Game", "Nouvelle partie", "Nueva partida"))
-                        .font(.system(size: 13, weight: .bold, design: .rounded))
+                        .font(.system(size: 12, weight: .bold))
+                    Text(LanguageManager.shared.tr("New", "Nouveau", "Nueva"))
+                        .font(.system(size: 12.5, weight: .bold, design: .rounded))
+                        .lineLimit(1)
                 }
                 .foregroundStyle(CheerUpColors.deepNavy)
-                .padding(.horizontal, 14)
+                .padding(.horizontal, 12)
                 .padding(.vertical, 8)
                 .background(CheerUpColors.lightGrey)
                 .clipShape(Capsule())
@@ -798,6 +939,17 @@ struct ChessView: View {
         if viewModel.isThinking {
             return LanguageManager.shared.tr("AI thinking...", "IA réfléchit...", "IA pensando...")
         }
+        if viewModel.gameMode == .twoPlayer {
+            let sideLabel = viewModel.turn == .light
+                ? LanguageManager.shared.tr("Cream", "Crème", "Crema")
+                : LanguageManager.shared.tr("Brown", "Brun", "Marrón")
+            if !viewModel.lastMoveNotation.isEmpty {
+                return "\(sideLabel) • \(viewModel.lastMoveNotation)"
+            }
+            return viewModel.turn == .light
+                ? LanguageManager.shared.tr("Cream to move", "Trait aux Crèmes", "Mueven Crema")
+                : LanguageManager.shared.tr("Brown to move", "Trait aux Bruns", "Mueven Marrón")
+        }
         if !viewModel.lastMoveNotation.isEmpty {
             return "\(viewModel.fullMoveNumber). \(viewModel.lastMoveNotation)"
         }
@@ -806,7 +958,7 @@ struct ChessView: View {
             : LanguageManager.shared.tr("Brown to move", "Trait aux Bruns", "Mueven Marrón")
     }
 
-    // MARK: - Difficulty, Piece Color & Clock Selection Overlay (Triggered when clicking Play)
+    // MARK: - Game Mode, Difficulty, Piece Color & Clock Selection Overlay
 
     private var modeSetupOverlay: some View {
         ZStack {
@@ -819,115 +971,201 @@ struct ChessView: View {
                         .font(CheerUpFont.title)
                         .foregroundStyle(CheerUpColors.lightGrey)
 
-                    Text(LanguageManager.shared.tr("Choose AI Difficulty", "Choisissez le niveau de l'IA", "Elige la dificultad de la IA"))
+                    Text(
+                        selectedGameMode == .vsAI
+                            ? LanguageManager.shared.tr("Choose Mode & AI Difficulty", "Choisissez le mode et le niveau", "Elige el modo y la dificultad")
+                            : LanguageManager.shared.tr("Local Two-Player Match", "Match local à 2 joueurs", "Partida local de 2 jugadores")
+                    )
                         .font(CheerUpFont.callout)
                         .foregroundStyle(CheerUpColors.mutedSilver)
                 }
 
-                // Difficulty Cards: Easy (Beginner) / Medium (Intermediate) / Hard (Advanced)
-                VStack(spacing: 8) {
-                    ForEach(ChessDifficulty.allCases) { level in
-                        let isSelected = selectedDifficulty == level
+                // Game Mode Selector: Play vs AI vs 2 Players (Same Device)
+                HStack(spacing: 8) {
+                    ForEach(ChessGameMode.allCases) { mode in
+                        let isSelected = selectedGameMode == mode
                         Button(action: {
                             HapticsManager.shared.selection()
                             AudioManager.shared.play(.tap)
-                            selectedDifficulty = level
-                        }) {
-                            HStack {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(difficultyTitle(level))
-                                        .font(.system(size: 16, weight: .black, design: .rounded))
-                                        .foregroundStyle(isSelected ? CheerUpColors.deepNavy : CheerUpColors.lightGrey)
-                                    Text(difficultySubtitle(level))
-                                        .font(.system(size: 12, weight: .medium, design: .rounded))
-                                        .foregroundStyle(isSelected ? CheerUpColors.deepNavy.opacity(0.78) : CheerUpColors.mutedSilver)
-                                }
-                                Spacer()
-                                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                                    .font(.system(size: 20, weight: .bold))
-                                    .foregroundStyle(isSelected ? CheerUpColors.deepNavy : CheerUpColors.mutedSilver.opacity(0.5))
+                            withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                                selectedGameMode = mode
                             }
-                            .padding(.horizontal, 14)
+                        }) {
+                            HStack(spacing: 6) {
+                                Image(systemName: mode == .vsAI ? "cpu" : "person.2.fill")
+                                    .font(.system(size: 13, weight: .bold))
+                                Text(mode.localizedTitle)
+                                    .font(.system(size: 13.5, weight: .black, design: .rounded))
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.85)
+                            }
+                            .foregroundStyle(isSelected ? CheerUpColors.deepNavy : CheerUpColors.lightGrey)
+                            .frame(maxWidth: .infinity)
                             .padding(.vertical, 10)
                             .background(
-                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
                                     .fill(isSelected ? CheerUpColors.lightGrey : CheerUpColors.deepNavy.opacity(0.7))
                             )
                             .overlay(
-                                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                    .stroke(isSelected ? CheerUpColors.lightGrey : CheerUpColors.blueGrey.opacity(0.6), lineWidth: 1.5)
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .stroke(
+                                        isSelected ? CheerUpColors.lightGrey : CheerUpColors.blueGrey.opacity(0.6),
+                                        lineWidth: 1.5
+                                    )
                             )
                         }
                     }
                 }
 
-                // Piece Color Selector: Cream (.light) vs Brown (.dark)
-                VStack(spacing: 6) {
-                    Text(LanguageManager.shared.tr("YOUR PIECES", "VOS PIÈCES", "TUS PIEZAS"))
-                        .font(.system(size: 10, weight: .heavy, design: .rounded))
-                        .tracking(1.4)
-                        .foregroundStyle(CheerUpColors.mutedSilver)
-
-                    HStack(spacing: 8) {
-                        ForEach([PieceColor.light, PieceColor.dark], id: \.self) { pieceColor in
-                            let isSelected = selectedPlayerColor == pieceColor
-                            let isCream = pieceColor == .light
+                if selectedGameMode == .vsAI {
+                    // Difficulty Cards: Easy / Medium / Hard (Grandmaster)
+                    VStack(spacing: 7) {
+                        ForEach(ChessDifficulty.allCases) { level in
+                            let isSelected = selectedDifficulty == level
                             Button(action: {
                                 HapticsManager.shared.selection()
-                                selectedPlayerColor = pieceColor
+                                AudioManager.shared.play(.tap)
+                                selectedDifficulty = level
                             }) {
-                                HStack(spacing: 6) {
-                                    Image(uiImage: ChessSpriteAssets.pieceImage(kind: .king, color: pieceColor))
-                                        .interpolation(.none)
-                                        .resizable()
-                                        .scaledToFit()
-                                        .frame(width: 20, height: 30)
-
-                                    VStack(alignment: .leading, spacing: 1) {
-                                        Text(
-                                            isCream
-                                                ? LanguageManager.shared.tr("Cream", "Crème", "Crema")
-                                                : LanguageManager.shared.tr("Brown", "Brun", "Marrón")
-                                        )
-                                        .font(.system(size: 14, weight: .black, design: .rounded))
-                                        .foregroundStyle(isSelected ? CheerUpColors.deepNavy : CheerUpColors.lightGrey)
-                                        .lineLimit(1)
-                                        .minimumScaleFactor(0.85)
-
-                                        Text(
-                                            isCream
-                                                ? LanguageManager.shared.tr("Moves 1st", "Joue 1er", "Sale 1.º")
-                                                : LanguageManager.shared.tr("Moves 2nd", "Joue 2e", "Sale 2.º")
-                                        )
-                                        .font(.system(size: 10, weight: .bold, design: .rounded))
-                                        .foregroundStyle(isSelected ? CheerUpColors.deepNavy.opacity(0.78) : CheerUpColors.mutedSilver)
-                                        .lineLimit(1)
-                                        .minimumScaleFactor(0.8)
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(difficultyTitle(level))
+                                            .font(.system(size: 15.5, weight: .black, design: .rounded))
+                                            .foregroundStyle(isSelected ? CheerUpColors.deepNavy : CheerUpColors.lightGrey)
+                                        Text(difficultySubtitle(level))
+                                            .font(.system(size: 11.5, weight: .medium, design: .rounded))
+                                            .foregroundStyle(isSelected ? CheerUpColors.deepNavy.opacity(0.78) : CheerUpColors.mutedSilver)
                                     }
-
-                                    Spacer(minLength: 2)
-
+                                    Spacer()
                                     Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                                        .font(.system(size: 16, weight: .bold))
+                                        .font(.system(size: 19, weight: .bold))
                                         .foregroundStyle(isSelected ? CheerUpColors.deepNavy : CheerUpColors.mutedSilver.opacity(0.5))
                                 }
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 8)
-                                .frame(maxWidth: .infinity)
+                                .padding(.horizontal, 13)
+                                .padding(.vertical, 9)
                                 .background(
-                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    RoundedRectangle(cornerRadius: 13, style: .continuous)
                                         .fill(isSelected ? CheerUpColors.lightGrey : CheerUpColors.deepNavy.opacity(0.7))
                                 )
                                 .overlay(
-                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                        .stroke(
-                                            isSelected ? CheerUpColors.lightGrey : CheerUpColors.blueGrey.opacity(0.6),
-                                            lineWidth: 1.5
-                                        )
+                                    RoundedRectangle(cornerRadius: 13, style: .continuous)
+                                        .stroke(isSelected ? CheerUpColors.lightGrey : CheerUpColors.blueGrey.opacity(0.6), lineWidth: 1.5)
                                 )
                             }
                         }
                     }
+
+                    // Piece Color Selector: Cream (.light) vs Brown (.dark)
+                    VStack(spacing: 6) {
+                        Text(LanguageManager.shared.tr("YOUR PIECES", "VOS PIÈCES", "TUS PIEZAS"))
+                            .font(.system(size: 10, weight: .heavy, design: .rounded))
+                            .tracking(1.4)
+                            .foregroundStyle(CheerUpColors.mutedSilver)
+
+                        HStack(spacing: 8) {
+                            ForEach([PieceColor.light, PieceColor.dark], id: \.self) { pieceColor in
+                                let isSelected = selectedPlayerColor == pieceColor
+                                let isCream = pieceColor == .light
+                                Button(action: {
+                                    HapticsManager.shared.selection()
+                                    selectedPlayerColor = pieceColor
+                                }) {
+                                    HStack(spacing: 6) {
+                                        Image(uiImage: ChessSpriteAssets.pieceImage(kind: .king, color: pieceColor))
+                                            .interpolation(.none)
+                                            .resizable()
+                                            .scaledToFit()
+                                            .frame(width: 20, height: 30)
+
+                                        VStack(alignment: .leading, spacing: 1) {
+                                            Text(
+                                                isCream
+                                                    ? LanguageManager.shared.tr("Cream", "Crème", "Crema")
+                                                    : LanguageManager.shared.tr("Brown", "Brun", "Marrón")
+                                            )
+                                            .font(.system(size: 14, weight: .black, design: .rounded))
+                                            .foregroundStyle(isSelected ? CheerUpColors.deepNavy : CheerUpColors.lightGrey)
+                                            .lineLimit(1)
+                                            .minimumScaleFactor(0.85)
+
+                                            Text(
+                                                isCream
+                                                    ? LanguageManager.shared.tr("Moves 1st", "Joue 1er", "Sale 1.º")
+                                                    : LanguageManager.shared.tr("Moves 2nd", "Joue 2e", "Sale 2.º")
+                                            )
+                                            .font(.system(size: 10, weight: .bold, design: .rounded))
+                                            .foregroundStyle(isSelected ? CheerUpColors.deepNavy.opacity(0.78) : CheerUpColors.mutedSilver)
+                                            .lineLimit(1)
+                                            .minimumScaleFactor(0.8)
+                                        }
+
+                                        Spacer(minLength: 2)
+
+                                        Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                                            .font(.system(size: 16, weight: .bold))
+                                            .foregroundStyle(isSelected ? CheerUpColors.deepNavy : CheerUpColors.mutedSilver.opacity(0.5))
+                                    }
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 8)
+                                    .frame(maxWidth: .infinity)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                            .fill(isSelected ? CheerUpColors.lightGrey : CheerUpColors.deepNavy.opacity(0.7))
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                            .stroke(
+                                                isSelected ? CheerUpColors.lightGrey : CheerUpColors.blueGrey.opacity(0.6),
+                                                lineWidth: 1.5
+                                            )
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    // Local 2-Player Info Card
+                    HStack(spacing: 14) {
+                        VStack(spacing: 4) {
+                            Image(uiImage: ChessSpriteAssets.pieceImage(kind: .king, color: .light))
+                                .interpolation(.none)
+                                .resizable()
+                                .scaledToFit()
+                                .frame(width: 28, height: 42)
+                            Text(LanguageManager.shared.tr("Player 1 • Cream", "Joueur 1 • Crème", "Jugador 1 • Crema"))
+                                .font(.system(size: 11, weight: .black, design: .rounded))
+                                .foregroundStyle(CheerUpColors.lightGrey)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                        }
+                        .frame(maxWidth: .infinity)
+
+                        Text("VS")
+                            .font(.system(size: 14, weight: .black, design: .rounded))
+                            .foregroundStyle(CheerUpColors.mutedSilver)
+
+                        VStack(spacing: 4) {
+                            Image(uiImage: ChessSpriteAssets.pieceImage(kind: .king, color: .dark))
+                                .interpolation(.none)
+                                .resizable()
+                                .scaledToFit()
+                                .frame(width: 28, height: 42)
+                            Text(LanguageManager.shared.tr("Player 2 • Brown", "Joueur 2 • Brun", "Jugador 2 • Marrón"))
+                                .font(.system(size: 11, weight: .black, design: .rounded))
+                                .foregroundStyle(CheerUpColors.lightGrey)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 14)
+                    .background(CheerUpColors.deepNavy.opacity(0.72))
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .stroke(CheerUpColors.blueGrey.opacity(0.6), lineWidth: 1.2)
+                    )
                 }
 
                 // Optional Quick Clock Selector
@@ -971,6 +1209,7 @@ struct ChessView: View {
                     icon: "play.fill",
                     action: {
                         viewModel.beginMatch(
+                            mode: selectedGameMode,
                             difficulty: selectedDifficulty,
                             playerColor: selectedPlayerColor,
                             timeControl: selectedTimeControl
@@ -1008,9 +1247,9 @@ struct ChessView: View {
         case .beginner:
             return LanguageManager.shared.tr("Relaxed pace for casual play", "Rythme détendu pour s'amuser", "Ritmo relajado para disfrutar")
         case .intermediate:
-            return LanguageManager.shared.tr("Balanced tactics & solid defense", "Tactique équilibrée et défense solide", "Táctica equilibrada y defensa sólida")
+            return LanguageManager.shared.tr("Smart tactics, fewer blunders, solid play", "Tactique futée, jeu solide et stratégique", "Táctica inteligente y desarrollo sólido")
         case .advanced:
-            return LanguageManager.shared.tr("Deep search & sharp counterplay", "Calcul avancé et jeu incisif", "Cálculo profundo y juego preciso")
+            return LanguageManager.shared.tr("Grandmaster proficiency", "Niveau Grand Maître", "Nivel Gran Maestro")
         }
     }
 
@@ -1149,18 +1388,33 @@ struct ChessView: View {
                 }
 
                 HStack(spacing: 10) {
-                    VStack(spacing: 2) {
-                        Text(LanguageManager.shared.tr("BEST", "RECORD", "RÉCORD"))
-                            .font(.system(size: 10, weight: .bold, design: .rounded))
-                            .foregroundStyle(CheerUpColors.mutedSilver)
-                        Text("\(viewModel.gamesWon)")
-                            .font(.system(size: 22, weight: .black, design: .rounded))
-                            .foregroundStyle(viewModel.status.winner == viewModel.humanColor ? Color(hex: 0xF3DDB0) : CheerUpColors.lightGrey)
+                    if viewModel.gameMode == .vsAI {
+                        VStack(spacing: 2) {
+                            Text(LanguageManager.shared.tr("BEST", "RECORD", "RÉCORD"))
+                                .font(.system(size: 10, weight: .bold, design: .rounded))
+                                .foregroundStyle(CheerUpColors.mutedSilver)
+                            Text("\(viewModel.gamesWon)")
+                                .font(.system(size: 22, weight: .black, design: .rounded))
+                                .foregroundStyle(viewModel.status.winner == viewModel.humanColor ? Color(hex: 0xF3DDB0) : CheerUpColors.lightGrey)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
+                        .background(CheerUpColors.deepNavy.opacity(0.65))
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    } else {
+                        VStack(spacing: 2) {
+                            Text(LanguageManager.shared.tr("MODE", "MODE", "MODO"))
+                                .font(.system(size: 10, weight: .bold, design: .rounded))
+                                .foregroundStyle(CheerUpColors.mutedSilver)
+                            Text("2P")
+                                .font(.system(size: 22, weight: .black, design: .rounded))
+                                .foregroundStyle(Color(hex: 0xF3DDB0))
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
+                        .background(CheerUpColors.deepNavy.opacity(0.65))
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 10)
-                    .background(CheerUpColors.deepNavy.opacity(0.65))
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
 
                     VStack(spacing: 2) {
                         Text(LanguageManager.shared.tr("MOVES", "COUPS", "JUGADAS"))
@@ -1182,6 +1436,7 @@ struct ChessView: View {
                         icon: "arrow.clockwise",
                         action: {
                             HapticsManager.shared.selection()
+                            selectedGameMode = viewModel.gameMode
                             selectedDifficulty = viewModel.difficulty
                             selectedPlayerColor = viewModel.humanColor
                             selectedTimeControl = viewModel.timeControl
@@ -1217,10 +1472,20 @@ struct ChessView: View {
     private var outcomeHeadline: String {
         switch viewModel.status {
         case .checkmate(let w):
+            if viewModel.gameMode == .twoPlayer {
+                return w == .light
+                    ? LanguageManager.shared.tr("CREAM WINS!", "VICTOIRE CRÈME !", "¡GANA CREMA!")
+                    : LanguageManager.shared.tr("BROWN WINS!", "VICTOIRE BRUN !", "¡GANA MARRÓN!")
+            }
             return w == viewModel.humanColor
                 ? LanguageManager.shared.tr("VICTORY!", "VICTOIRE !", "¡VICTORIA!")
                 : LanguageManager.shared.tr("CHECKMATE", "ÉCHEC ET MAT", "JAQUE MATE")
         case .timeout(let w):
+            if viewModel.gameMode == .twoPlayer {
+                return w == .light
+                    ? LanguageManager.shared.tr("CREAM WINS!", "VICTOIRE CRÈME !", "¡GANA CREMA!")
+                    : LanguageManager.shared.tr("BROWN WINS!", "VICTOIRE BRUN !", "¡GANA MARRÓN!")
+            }
             return w == viewModel.humanColor
                 ? LanguageManager.shared.tr("TIME WIN!", "VICTOIRE AU TEMPS !", "¡VICTORIA POR TIEMPO!")
                 : LanguageManager.shared.tr("TIME OUT", "TEMPS ÉCOULÉ", "TIEMPO AGOTADO")
@@ -1236,10 +1501,20 @@ struct ChessView: View {
     private var outcomeDetail: String {
         switch viewModel.status {
         case .checkmate(let w):
+            if viewModel.gameMode == .twoPlayer {
+                return w == .light
+                    ? LanguageManager.shared.tr("Cream delivered checkmate!", "Les Crèmes ont fait échec et mat !", "¡Crema dio jaque mate!")
+                    : LanguageManager.shared.tr("Brown delivered checkmate!", "Les Bruns ont fait échec et mat !", "¡Marrón dio jaque mate!")
+            }
             return w == viewModel.humanColor
                 ? LanguageManager.shared.tr("You checkmated the AI!", "Vous avez maté l'IA !", "¡Diste jaque mate a la IA!")
                 : LanguageManager.shared.tr("The AI checkmated your King.", "L'IA a maté votre Roi.", "La IA dio jaque mate a tu Rey.")
         case .timeout(let w):
+            if viewModel.gameMode == .twoPlayer {
+                return w == .light
+                    ? LanguageManager.shared.tr("Brown's clock reached 0:00.", "L'horloge des Bruns a atteint 0:00.", "El reloj de Marrón llegó a 0:00.")
+                    : LanguageManager.shared.tr("Cream's clock reached 0:00.", "L'horloge des Crèmes a atteint 0:00.", "El reloj de Crema llegó a 0:00.")
+            }
             return w == viewModel.humanColor
                 ? LanguageManager.shared.tr("Opponent ran out of time.", "Le temps de l'adversaire est écoulé.", "El rival se quedó sin tiempo.")
                 : LanguageManager.shared.tr("Your clock reached 0:00.", "Votre horloge a atteint 0:00.", "Tu reloj llegó a 0:00.")
@@ -1258,6 +1533,9 @@ struct ChessView: View {
 
     private var outcomeColor: Color {
         if let w = viewModel.status.winner {
+            if viewModel.gameMode == .twoPlayer {
+                return Color(hex: 0xF3DDB0)
+            }
             return w == viewModel.humanColor ? Color(hex: 0xF3DDB0) : CheerUpColors.Tap.red
         }
         return CheerUpColors.lightGrey

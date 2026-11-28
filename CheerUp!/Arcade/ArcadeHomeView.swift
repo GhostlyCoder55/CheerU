@@ -18,6 +18,7 @@ struct ArcadeHomeView: View {
         (.rush,     CheerUpColors.GameGradient.rush),
         (.wheels,   CheerUpColors.GameGradient.wheels),
         (.chess,    CheerUpColors.GameGradient.chess),
+        (.words,    CheerUpColors.GameGradient.words),
     ]
 
     var body: some View {
@@ -32,42 +33,44 @@ struct ArcadeHomeView: View {
 
             GeometryReader { geometry in
                 let totalHeight = geometry.size.height
-                // Adaptive spacing & card height so all cards and header fit on a single static screen without scrolling
+                // Size cards around the initial 6 visible games so the home menu looks identical
+                // at rest, while allowing smooth vertical scrolling down to reveal WORDS below CHESS.
                 let cardSpacing: CGFloat = totalHeight < 700 ? 7 : (totalHeight < 800 ? 8 : 10)
                 let headerBottomSpacing: CGFloat = totalHeight < 700 ? 6 : (totalHeight < 800 ? 10 : 12)
-                let cardCount = CGFloat(games.count)
-                let reserved: CGFloat = 54 + headerBottomSpacing + (cardSpacing * max(0, cardCount - 1)) + 12
-                let computedCardHeight: CGFloat = max(68, min(112, (totalHeight - reserved) / max(1, cardCount)))
+                let visibleCardCount: CGFloat = 6
+                let reserved: CGFloat = 54 + headerBottomSpacing + (cardSpacing * max(0, visibleCardCount - 1)) + 12
+                let computedCardHeight: CGFloat = max(68, min(112, (totalHeight - reserved) / max(1, visibleCardCount)))
 
                 VStack(spacing: 0) {
-                    header
-                        .padding(.bottom, headerBottomSpacing)
+                    ScrollView(.vertical, showsIndicators: false) {
+                        // Header scrolls together with the cards
+                        header
+                            .padding(.horizontal, Spacing.screenPadding)
+                            .padding(.bottom, headerBottomSpacing)
 
-                    // Vertical Presentation of Mini Games & Visualizer (100% Static - No scrolling)
-                    VStack(spacing: cardSpacing) {
-                        ForEach(Array(games.enumerated()), id: \.element.game.id) { index, item in
-                            GameCardView(
-                                game: item.game,
-                                highScore: highScores[item.game] ?? 0,
-                                gradientColors: item.gradient,
-                                cardHeight: computedCardHeight,
-                                onSelect: { onSelectGame(item.game) }
-                            )
-                            .opacity(appeared ? 1 : 0)
-                            .offset(y: appeared ? 0 : 25)
-                            .animation(
-                                .spring(response: 0.5, dampingFraction: 0.8)
-                                    .delay(Double(index) * 0.08),
-                                value: appeared
-                            )
+                        VStack(spacing: cardSpacing) {
+                            ForEach(Array(games.enumerated()), id: \.element.game.id) { index, item in
+                                GameCardView(
+                                    game: item.game,
+                                    highScore: highScores[item.game] ?? 0,
+                                    gradientColors: item.gradient,
+                                    cardHeight: computedCardHeight,
+                                    onSelect: { onSelectGame(item.game) }
+                                )
+                                .opacity(appeared ? 1 : 0)
+                                .offset(y: appeared ? 0 : 25)
+                                .animation(
+                                    .spring(response: 0.5, dampingFraction: 0.8)
+                                        .delay(Double(index) * 0.07),
+                                    value: appeared
+                                )
+                            }
                         }
+                        .padding(.horizontal, Spacing.screenPadding)
+                        .padding(.bottom, Spacing.md)
                     }
-
-                    Spacer(minLength: 0)
                 }
-                .padding(.horizontal, Spacing.screenPadding)
                 .padding(.top, Spacing.xs)
-                .padding(.bottom, Spacing.xs)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             }
         }

@@ -55,6 +55,17 @@ enum CheerUpColors {
         static let gold     = Color(hex: 0xFFC400)
     }
 
+    // MARK: - Words Palette (Midnight Amethyst Pixel Arcade)
+    enum Words {
+        static let midnightBlack   = Color(hex: 0x090710)
+        static let deepPlum        = Color(hex: 0x171225)
+        static let lavenderCorrect = Color(hex: 0xA78BFA)
+        static let electricGold    = Color(hex: 0xF5C451)
+        static let darkPlumAbsent  = Color(hex: 0x302442)
+        static let softLavender    = Color(hex: 0xD8B4FE)
+        static let magentaSpark    = Color(hex: 0xE879F9)
+    }
+
     // MARK: - Game Gradients (Unified Luminance & Depth across all Arcade Cards)
     enum GameGradient {
         static let tap: [Color] = [
@@ -74,6 +85,9 @@ enum CheerUpColors {
         ]
         static let wheels: [Color] = [
             Color(hex: 0xF75C22), Color(hex: 0x432357)
+        ]
+        static let words: [Color] = [
+            Color(hex: 0x8B5CF6), Color(hex: 0x4C2882), Color(hex: 0x171225)
         ]
     }
 }

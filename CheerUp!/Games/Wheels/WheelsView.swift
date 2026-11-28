@@ -105,11 +105,33 @@ struct WheelsView: View {
 
             Spacer()
 
-            // Header Title
-            Text("WHEELS")
-                .font(.system(size: 20, weight: .black, design: .rounded))
-                .foregroundStyle(Color.white)
-                .tracking(1.5)
+            // Header Title + Clean Stage Pill (No Fire Emojis)
+            VStack(spacing: 3) {
+                Text("WHEELS")
+                    .font(.system(size: 19, weight: .black, design: .rounded))
+                    .foregroundStyle(Color.white)
+                    .tracking(1.5)
+
+                Button(action: {
+                    if engine.sessionSpinCount > 0 {
+                        engine.resetSessionHeat()
+                    }
+                }) {
+                    Text(engine.currentHeatLevel.title)
+                        .font(.system(size: 9.5, weight: .black, design: .rounded))
+                        .tracking(0.8)
+                        .foregroundStyle(engine.currentHeatLevel.accentColor)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 3)
+                        .background(CheerUpColors.darkBlue.opacity(0.9))
+                        .clipShape(Capsule())
+                        .overlay(
+                            Capsule()
+                                .stroke(engine.currentHeatLevel.accentColor.opacity(0.55), lineWidth: 1)
+                        )
+                }
+                .buttonStyle(.plain)
+            }
 
             Spacer()
 
@@ -241,49 +263,122 @@ struct WheelsView: View {
     private func resultSheet(outcome: WheelOutcome) -> some View {
         ZStack {
             // Dimmed Backdrop
-            Color.black.opacity(0.6)
+            Color.black.opacity(0.65)
                 .ignoresSafeArea()
                 .onTapGesture {
                     engine.showResultSheet = false
                 }
 
-            VStack(spacing: 14) {
-                // Big Outcome Emoji
-                Text(outcome.emoji)
-                    .font(.system(size: 64))
-                    .padding(.vertical, 4)
+            VStack(spacing: 12) {
+                if outcome.isGroupChallenge {
+                    Text(LanguageManager.shared.tr("GROUP", "GROUPE", "GRUPO"))
+                        .font(.system(size: 10.5, weight: .black, design: .rounded))
+                        .foregroundStyle(CheerUpColors.deepNavy)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(Color(hex: 0xFFC83D))
+                        .clipShape(Capsule())
+                }
+
+                // Category Pill (no emojis)
+                Text(outcome.category.localizedName)
+                    .font(.system(size: 11, weight: .black, design: .rounded))
+                    .tracking(0.9)
+                    .foregroundStyle(outcome.category.badgeColor)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 5)
+                    .background(outcome.category.badgeColor.opacity(0.14))
+                    .clipShape(Capsule())
+                    .overlay(
+                        Capsule()
+                            .stroke(outcome.category.badgeColor.opacity(0.5), lineWidth: 1)
+                    )
 
                 // Outcome Title
                 Text(outcome.title)
-                    .font(.system(size: 24, weight: .black, design: .rounded))
+                    .font(.system(size: 22, weight: .black, design: .rounded))
                     .foregroundStyle(Color.white)
+                    .multilineTextAlignment(.center)
+                    .padding(.top, 2)
 
                 // Outcome Description
                 Text(outcome.text)
-                    .font(.system(size: 16, weight: .bold, design: .rounded))
-                    .foregroundStyle(Color.white.opacity(0.9))
+                    .font(.system(size: 15.5, weight: .bold, design: .rounded))
+                    .foregroundStyle(Color.white.opacity(0.92))
                     .multilineTextAlignment(.center)
-                    .padding(.horizontal, 12)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 8)
 
-                // Active Challenge Countdown Timer (if present)
-                if outcome.timerSeconds != nil {
+                // Active Challenge Countdown Timer (if present and not switched to consequence)
+                if outcome.timerSeconds != nil && !engine.isShowingConsequence {
                     HStack(spacing: 6) {
                         Image(systemName: "timer")
-                            .font(.system(size: 18, weight: .bold))
-                        Text(engine.countdownRemaining > 0 ? "⏱ \(engine.countdownRemaining)s" : LanguageManager.shared.tr("Done! 🎉", "Fini ! 🎉", "¡Listo! 🎉"))
-                            .font(.system(size: 22, weight: .black, design: .rounded))
+                            .font(.system(size: 17, weight: .bold))
+                        Text(engine.countdownRemaining > 0 ? "\(engine.countdownRemaining)s" : LanguageManager.shared.tr("Done!", "Fini !", "¡Listo!"))
+                            .font(.system(size: 20, weight: .black, design: .rounded))
                             .monospacedDigit()
                     }
                     .foregroundStyle(CheerUpColors.lightGrey)
                     .padding(.horizontal, 16)
-                    .padding(.vertical, 8)
-                    .background(Color.black.opacity(0.2))
+                    .padding(.vertical, 7)
+                    .background(Color.black.opacity(0.25))
                     .clipShape(Capsule())
                 }
 
+                // Interactive Dare-or-Consequence Backup Reveal
+                if let consequence = outcome.consequenceText {
+                    if engine.isShowingConsequence {
+                        VStack(spacing: 5) {
+                            Text(LanguageManager.shared.tr("CONSEQUENCE ACTIVATED", "SANCTION ACTIVÉE", "CASTIGO ACTIVADO"))
+                                .font(.system(size: 10.5, weight: .black, design: .rounded))
+                                .tracking(1.0)
+                                .foregroundStyle(Color(hex: 0xFF6B81))
+
+                            Text(consequence)
+                                .font(.system(size: 14, weight: .bold, design: .rounded))
+                                .foregroundStyle(Color.white)
+                                .multilineTextAlignment(.center)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .frame(maxWidth: .infinity)
+                        .background(Color(hex: 0xDF2955).opacity(0.22))
+                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .stroke(Color(hex: 0xFF4B5C).opacity(0.75), lineWidth: 1.5)
+                        )
+                        .transition(.scale(scale: 0.9).combined(with: .opacity))
+                    } else {
+                        Button(action: {
+                            engine.revealConsequence()
+                        }) {
+                            HStack(spacing: 6) {
+                                Image(systemName: "exclamationmark.triangle.fill")
+                                    .font(.system(size: 12, weight: .bold))
+                                Text(LanguageManager.shared.tr("Refuse Dare, Reveal Consequence", "Refuser, Voir la Sanction", "Rechazar, Ver Castigo"))
+                                    .font(.system(size: 12.5, weight: .black, design: .rounded))
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.85)
+                            }
+                            .foregroundStyle(Color(hex: 0xFFC83D))
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 9)
+                            .frame(maxWidth: .infinity)
+                            .background(Color(hex: 0xFFC83D).opacity(0.14))
+                            .clipShape(Capsule())
+                            .overlay(
+                                Capsule()
+                                    .stroke(Color(hex: 0xFFC83D).opacity(0.55), lineWidth: 1.2)
+                            )
+                        }
+                    }
+                }
+
                 // Mini CheerUp! Mascot Reaction Badge
-                CheerUpMascotView(mood: outcome.mood, size: 54)
-                    .padding(.top, 4)
+                CheerUpMascotView(mood: engine.isShowingConsequence ? .sus : outcome.mood, size: 50)
+                    .padding(.top, 2)
 
                 // Prominent "SPIN AGAIN" Button
                 Button(action: {
@@ -303,17 +398,17 @@ struct WheelsView: View {
                     .clipShape(Capsule())
                     .shadow(color: Color.black.opacity(0.3), radius: 8, y: 4)
                 }
-                .padding(.top, 8)
+                .padding(.top, 4)
             }
-            .padding(24)
-            .frame(maxWidth: 340)
+            .padding(22)
+            .frame(maxWidth: 348)
             .background(CheerUpColors.darkBlue)
             .clipShape(RoundedRectangle(cornerRadius: 32, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 32, style: .continuous)
-                    .stroke(CheerUpColors.blueGrey.opacity(0.35), lineWidth: 1.5)
+                    .stroke(outcome.category.badgeColor.opacity(0.55), lineWidth: 1.8)
             )
-            .shadow(color: Color.black.opacity(0.5), radius: 24, y: 12)
+            .shadow(color: Color.black.opacity(0.55), radius: 24, y: 12)
         }
     }
 }

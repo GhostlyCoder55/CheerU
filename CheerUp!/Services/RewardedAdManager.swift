@@ -22,8 +22,8 @@ enum AdMobConfig {
     static let testWheelsAdUnitID = "ca-app-pub-3940256099942544/6978759866"
 
     // MARK: - Menu & Global Ad Frequency / Duration Settings
-    /// Present a short ad every 5 times the user arrives on the Arcade home menu.
-    static let menuVisitsPerAd = 5
+    /// Present a short ad every 7 times the user arrives on the Arcade home menu.
+    static let menuVisitsPerAd = 7
     /// Target maximum ad duration (30s). Enforced server-side in AdMob Console by disabling "High-engagement ads".
     static let preferredMaxAdDurationSeconds = 30
 
@@ -76,6 +76,8 @@ final class RewardedAdManager: NSObject {
     private var arcadeRewardedAd: RewardedAd?
     private var wheelsRewardedInterstitialAd: RewardedInterstitialAd?
     private var wheelsFallbackRewardedAd: RewardedAd?
+    private var arcadeLoadTask: Task<Void, Never>?
+    private var wheelsLoadTask: Task<Void, Never>?
     #endif
 
     private override init() {
@@ -99,7 +101,7 @@ final class RewardedAdManager: NSObject {
         preloadWheelsAdIfNeeded()
     }
 
-    /// Preloads arcade rewarded ad (Tap, Rush, Gravity, Ping Pong)
+    /// Preloads arcade rewarded ad (Tap, Rush, Gravity, Ping Pong, Words Clues/Extra Guess)
     func preloadArcadeAdIfNeeded() {
         startSDKIfNeeded()
 
@@ -108,7 +110,9 @@ final class RewardedAdManager: NSObject {
 
         #if canImport(GoogleMobileAds)
         arcadeState = .loading
-        Task { @MainActor in
+        arcadeLoadTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.arcadeLoadTask = nil }
             do {
                 let ad = try await RewardedAd.load(with: AdMobConfig.arcadeRewardedAdUnitID, request: Request())
                 self.arcadeRewardedAd = ad
@@ -130,7 +134,7 @@ final class RewardedAdManager: NSObject {
         #endif
     }
 
-    /// Preloads Wheels rewarded interstitial ad (after 5 spins)
+    /// Preloads Wheels / Words end-of-round video ad
     func preloadWheelsAdIfNeeded() {
         startSDKIfNeeded()
 
@@ -139,7 +143,9 @@ final class RewardedAdManager: NSObject {
 
         #if canImport(GoogleMobileAds)
         wheelsState = .loading
-        Task { @MainActor in
+        wheelsLoadTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.wheelsLoadTask = nil }
             do {
                 let ad = try await RewardedInterstitialAd.load(with: AdMobConfig.wheelsAdUnitID, request: Request())
                 self.wheelsRewardedInterstitialAd = ad
@@ -208,13 +214,16 @@ final class RewardedAdManager: NSObject {
         }
     }
 
-    // MARK: - Arcade Games Ad Presentation (Tap, Rush, Gravity, Ping Pong)
+    // MARK: - Arcade Games Ad Presentation (Tap, Rush, Gravity, Ping Pong, Words Clues/Guess)
 
     func presentRewardedAd(
         onRewardEarned: @escaping () -> Void,
         onDismissedWithoutReward: (() -> Void)? = nil
     ) {
-        guard !isPresentingAd, arcadeState != .presenting else { return }
+        guard !isPresentingAd, arcadeState != .presenting else {
+            onDismissedWithoutReward?()
+            return
+        }
 
         startSDKIfNeeded()
 
@@ -228,9 +237,30 @@ final class RewardedAdManager: NSObject {
             return
         }
 
-        guard arcadeState != .loading else { return }
-        arcadeState = .loading
-        Task { @MainActor in
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+
+            // If an active preload is already in flight, wait for it instead of silently returning
+            if let activeTask = self.arcadeLoadTask {
+                await activeTask.value
+            }
+
+            if self.isPresentingAd {
+                onDismissedWithoutReward?()
+                return
+            }
+
+            if let loadedAd = self.arcadeRewardedAd {
+                self.presentLoadedArcadeAd(
+                    loadedAd,
+                    onRewardEarned: onRewardEarned,
+                    onDismissedWithoutReward: onDismissedWithoutReward
+                )
+                return
+            }
+
+            // Otherwise load now (with fallback to secondary Rewarded / RewardedInterstitial unit if primary fails)
+            self.arcadeState = .loading
             do {
                 let ad = try await RewardedAd.load(with: AdMobConfig.arcadeRewardedAdUnitID, request: Request())
                 self.arcadeRewardedAd = ad
@@ -240,9 +270,47 @@ final class RewardedAdManager: NSObject {
                     onDismissedWithoutReward: onDismissedWithoutReward
                 )
             } catch {
-                self.arcadeRewardedAd = nil
-                self.arcadeState = .failed(error.localizedDescription)
-                onDismissedWithoutReward?()
+                // Fallback 1: check already-cached fallback rewarded / wheels interstitial ad
+                if let fallbackAd = self.wheelsFallbackRewardedAd {
+                    self.presentLoadedWheelsRewardedAd(
+                        fallbackAd,
+                        onRewardEarned: onRewardEarned,
+                        onDismissedWithoutReward: onDismissedWithoutReward
+                    )
+                    return
+                }
+                if let interstitial = self.wheelsRewardedInterstitialAd {
+                    self.presentLoadedWheelsInterstitialAd(
+                        interstitial,
+                        onRewardEarned: onRewardEarned,
+                        onDismissedWithoutReward: onDismissedWithoutReward
+                    )
+                    return
+                }
+                // Fallback 2: attempt live load of wheelsAdUnitID as RewardedAd / RewardedInterstitialAd
+                do {
+                    let ad = try await RewardedAd.load(with: AdMobConfig.wheelsAdUnitID, request: Request())
+                    self.wheelsFallbackRewardedAd = ad
+                    self.presentLoadedWheelsRewardedAd(
+                        ad,
+                        onRewardEarned: onRewardEarned,
+                        onDismissedWithoutReward: onDismissedWithoutReward
+                    )
+                } catch {
+                    do {
+                        let ri = try await RewardedInterstitialAd.load(with: AdMobConfig.wheelsAdUnitID, request: Request())
+                        self.wheelsRewardedInterstitialAd = ri
+                        self.presentLoadedWheelsInterstitialAd(
+                            ri,
+                            onRewardEarned: onRewardEarned,
+                            onDismissedWithoutReward: onDismissedWithoutReward
+                        )
+                    } catch let finalError {
+                        self.arcadeRewardedAd = nil
+                        self.arcadeState = .failed(finalError.localizedDescription)
+                        onDismissedWithoutReward?()
+                    }
+                }
             }
         }
         #else
@@ -257,13 +325,16 @@ final class RewardedAdManager: NSObject {
         #endif
     }
 
-    // MARK: - Wheels Section Ad Presentation (Every 5 Spins)
+    // MARK: - Wheels & Session End Ad Presentation
 
     func presentWheelsAd(
         onRewardEarned: @escaping () -> Void,
         onDismissedWithoutReward: (() -> Void)? = nil
     ) {
-        guard !isPresentingAd, wheelsState != .presenting else { return }
+        guard !isPresentingAd, wheelsState != .presenting else {
+            onDismissedWithoutReward?()
+            return
+        }
 
         startSDKIfNeeded()
 
@@ -286,9 +357,37 @@ final class RewardedAdManager: NSObject {
             return
         }
 
-        guard wheelsState != .loading else { return }
-        wheelsState = .loading
-        Task { @MainActor in
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+
+            if let activeTask = self.wheelsLoadTask {
+                await activeTask.value
+            }
+
+            if self.isPresentingAd {
+                onDismissedWithoutReward?()
+                return
+            }
+
+            if let ad = self.wheelsRewardedInterstitialAd {
+                self.presentLoadedWheelsInterstitialAd(
+                    ad,
+                    onRewardEarned: onRewardEarned,
+                    onDismissedWithoutReward: onDismissedWithoutReward
+                )
+                return
+            }
+
+            if let ad = self.wheelsFallbackRewardedAd {
+                self.presentLoadedWheelsRewardedAd(
+                    ad,
+                    onRewardEarned: onRewardEarned,
+                    onDismissedWithoutReward: onDismissedWithoutReward
+                )
+                return
+            }
+
+            self.wheelsState = .loading
             do {
                 let ad = try await RewardedInterstitialAd.load(with: AdMobConfig.wheelsAdUnitID, request: Request())
                 self.wheelsRewardedInterstitialAd = ad
@@ -326,23 +425,46 @@ final class RewardedAdManager: NSObject {
     }
 
     #if canImport(GoogleMobileAds)
-    private func presentLoadedArcadeAd(
-        _ ad: RewardedAd,
+    @discardableResult
+    private func beginAdPresentation(
+        isWheels: Bool,
         onRewardEarned: @escaping () -> Void,
         onDismissedWithoutReward: (() -> Void)?
-    ) {
+    ) -> UIViewController? {
         guard let rootViewController = Self.topViewController() else {
-            arcadeState = .failed("Unable to find active window.")
+            if isWheels {
+                wheelsState = .failed("Unable to find active window.")
+            } else {
+                arcadeState = .failed("Unable to find active window.")
+            }
             onDismissedWithoutReward?()
-            return
+            return nil
         }
 
         isPresentingAd = true
         hasEarnedRewardForCurrentAd = false
         onRewardEarnedHandler = onRewardEarned
         onDismissedWithoutRewardHandler = onDismissedWithoutReward
-        arcadeState = .presenting
+        if isWheels {
+            wheelsState = .presenting
+        } else {
+            arcadeState = .presenting
+        }
+        return rootViewController
+    }
 
+    private func presentLoadedArcadeAd(
+        _ ad: RewardedAd,
+        onRewardEarned: @escaping () -> Void,
+        onDismissedWithoutReward: (() -> Void)?
+    ) {
+        guard let rootViewController = beginAdPresentation(
+            isWheels: false,
+            onRewardEarned: onRewardEarned,
+            onDismissedWithoutReward: onDismissedWithoutReward
+        ) else { return }
+
+        arcadeRewardedAd = nil
         ad.fullScreenContentDelegate = self
         ad.present(from: rootViewController) { [weak self] in
             Self.runOnMain {
@@ -356,18 +478,13 @@ final class RewardedAdManager: NSObject {
         onRewardEarned: @escaping () -> Void,
         onDismissedWithoutReward: (() -> Void)?
     ) {
-        guard let rootViewController = Self.topViewController() else {
-            wheelsState = .failed("Unable to find active window.")
-            onDismissedWithoutReward?()
-            return
-        }
+        guard let rootViewController = beginAdPresentation(
+            isWheels: true,
+            onRewardEarned: onRewardEarned,
+            onDismissedWithoutReward: onDismissedWithoutReward
+        ) else { return }
 
-        isPresentingAd = true
-        hasEarnedRewardForCurrentAd = false
-        onRewardEarnedHandler = onRewardEarned
-        onDismissedWithoutRewardHandler = onDismissedWithoutReward
-        wheelsState = .presenting
-
+        wheelsRewardedInterstitialAd = nil
         ad.fullScreenContentDelegate = self
         ad.present(from: rootViewController) { [weak self] in
             Self.runOnMain {
@@ -381,18 +498,13 @@ final class RewardedAdManager: NSObject {
         onRewardEarned: @escaping () -> Void,
         onDismissedWithoutReward: (() -> Void)?
     ) {
-        guard let rootViewController = Self.topViewController() else {
-            wheelsState = .failed("Unable to find active window.")
-            onDismissedWithoutReward?()
-            return
-        }
+        guard let rootViewController = beginAdPresentation(
+            isWheels: true,
+            onRewardEarned: onRewardEarned,
+            onDismissedWithoutReward: onDismissedWithoutReward
+        ) else { return }
 
-        isPresentingAd = true
-        hasEarnedRewardForCurrentAd = false
-        onRewardEarnedHandler = onRewardEarned
-        onDismissedWithoutRewardHandler = onDismissedWithoutReward
-        wheelsState = .presenting
-
+        wheelsFallbackRewardedAd = nil
         ad.fullScreenContentDelegate = self
         ad.present(from: rootViewController) { [weak self] in
             Self.runOnMain {
@@ -438,9 +550,8 @@ final class RewardedAdManager: NSObject {
         onDismissedWithoutRewardHandler = nil
 
         #if canImport(GoogleMobileAds)
-        arcadeRewardedAd = nil
-        wheelsRewardedInterstitialAd = nil
-        wheelsFallbackRewardedAd = nil
+        if arcadeState == .presenting { arcadeState = .idle }
+        if wheelsState == .presenting { wheelsState = .idle }
         #endif
 
         if didFailToPresent {
@@ -449,13 +560,15 @@ final class RewardedAdManager: NSObject {
             wheelsState = .failed(msg)
             dismissHandler?()
         } else {
-            arcadeState = .idle
-            wheelsState = .idle
+            if arcadeRewardedAd == nil { arcadeState = .idle }
+            if wheelsRewardedInterstitialAd == nil && wheelsFallbackRewardedAd == nil { wheelsState = .idle }
             if earned {
                 rewardHandler?()
             } else {
                 dismissHandler?()
             }
+            // Keep ads preloaded for the next clue or end-of-round moment
+            preloadAllIfNeeded()
         }
     }
 
@@ -484,7 +597,7 @@ final class RewardedAdManager: NSObject {
         }
 
         var top = root
-        while let presented = top.presentedViewController {
+        while let presented = top.presentedViewController, !presented.isBeingDismissed {
             top = presented
         }
         return top

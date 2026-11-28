@@ -22,9 +22,63 @@ struct GameIconArt: View {
                 chessIconArtwork
             case .wheels:
                 wheelsIconArtwork
+            case .words:
+                wordsIconArtwork
             }
         }
         .frame(width: size, height: size)
+    }
+
+    // MARK: - 4. WORDS Icon: Midnight Amethyst Pixel Letter Grid Badge
+    private var wordsIconArtwork: some View {
+        let tile = size * 0.195
+        let gap  = size * 0.038
+
+        return ZStack {
+            RoundedRectangle(cornerRadius: size * 0.18, style: .continuous)
+                .fill(CheerUpColors.Words.midnightBlack)
+                .overlay(
+                    RoundedRectangle(cornerRadius: size * 0.18, style: .continuous)
+                        .stroke(CheerUpColors.Words.lavenderCorrect.opacity(0.55), lineWidth: 1.5)
+                )
+                .frame(width: size * 0.80, height: size * 0.80)
+
+            VStack(spacing: gap) {
+                HStack(spacing: gap) {
+                    wordsMiniTile("W", fill: CheerUpColors.Words.lavenderCorrect, text: Color(hex: 0x090710), size: tile)
+                    wordsMiniTile("O", fill: CheerUpColors.Words.electricGold, text: Color(hex: 0x090710), size: tile)
+                    wordsMiniTile("R", fill: CheerUpColors.Words.darkPlumAbsent, text: .white, size: tile)
+                }
+                HStack(spacing: gap) {
+                    wordsMiniTile("D", fill: CheerUpColors.Words.lavenderCorrect, text: Color(hex: 0x090710), size: tile)
+                    wordsMiniTile("S", fill: CheerUpColors.Words.lavenderCorrect, text: Color(hex: 0x090710), size: tile)
+                    ZStack {
+                        RoundedRectangle(cornerRadius: size * 0.04, style: .continuous)
+                            .fill(CheerUpColors.Words.deepPlum)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: size * 0.04, style: .continuous)
+                                    .stroke(CheerUpColors.Words.softLavender.opacity(0.65), lineWidth: 1)
+                            )
+                        RoundedRectangle(cornerRadius: 1)
+                            .fill(CheerUpColors.Words.magentaSpark)
+                            .frame(width: tile * 0.42, height: max(1.5, size * 0.028))
+                            .offset(y: tile * 0.16)
+                    }
+                    .frame(width: tile, height: tile)
+                }
+            }
+        }
+    }
+
+    private func wordsMiniTile(_ letter: String, fill: Color, text: Color, size tileSize: CGFloat) -> some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: tileSize * 0.22, style: .continuous)
+                .fill(fill)
+            Text(letter)
+                .font(.system(size: tileSize * 0.58, weight: .black, design: .rounded))
+                .foregroundStyle(text)
+        }
+        .frame(width: tileSize, height: tileSize)
     }
 
     // MARK: - 2B. CHESS Icon: Gold-Framed Espresso Badge with Pixel Board & Royal Duo

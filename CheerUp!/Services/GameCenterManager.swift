@@ -53,6 +53,9 @@ final class GameCenterManager: @unchecked Sendable {
     }
 
     // MARK: - Leaderboard Identifiers
+    static let wordsDailyPointsLeaderboardID   = "com.gc.cheerup.words.dailypoints"
+    static let wordsLongestStreakLeaderboardID = "com.gc.cheerup.words.streak"
+
     static func leaderboardID(for game: GameIdentifier) -> String? {
         switch game {
         case .tap:      return "com.gc.cheerup.tap.highscore"
@@ -60,6 +63,7 @@ final class GameCenterManager: @unchecked Sendable {
         case .gravity:  return "com.gc.cheerup.gravity.highscore"
         case .rush:     return "com.gc.cheerup.rush.highscore"
         case .chess:    return "com.gc.cheerup.chess.wins"
+        case .words:    return "com.gc.cheerup.words.highscore"
         case .wheels:   return nil
         }
     }
@@ -113,6 +117,19 @@ final class GameCenterManager: @unchecked Sendable {
         completion: (@Sendable (Result<Void, Error>) -> Void)? = nil
     ) {
         guard let id = leaderboardID(for: game) else {
+            completion?(.failure(SubmissionError.invalidLeaderboard))
+            return
+        }
+        submitCustomLeaderboardScore(score, leaderboardID: id, completion: completion)
+    }
+
+    /// Submits a positive integer score to an explicit Game Center leaderboard identifier (e.g. WORDS Daily Points or Longest Streak).
+    func submitCustomLeaderboardScore(
+        _ score: Int,
+        leaderboardID id: String,
+        completion: (@Sendable (Result<Void, Error>) -> Void)? = nil
+    ) {
+        guard !id.isEmpty else {
             completion?(.failure(SubmissionError.invalidLeaderboard))
             return
         }

@@ -210,6 +210,7 @@ struct ArcadeRootView: View {
         .rush:     CheerUpColors.GameGradient.rush,
         .chess:    CheerUpColors.GameGradient.chess,
         .wheels:   CheerUpColors.GameGradient.wheels,
+        .words:    CheerUpColors.GameGradient.words,
     ]
 
     var body: some View {
@@ -273,6 +274,8 @@ struct ArcadeRootView: View {
             ChessView(onExit: { appState.exitToArcade() })
         case .wheels:
             WheelsView(onExit: { appState.exitToArcade() })
+        case .words:
+            WordsView(onExit: { appState.exitToArcade() })
         }
     }
 }

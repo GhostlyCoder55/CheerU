@@ -804,7 +804,7 @@ final class RushScene: SKScene {
         }
         p.removeAllActions()
 
-        let colorHex: UInt = engine.isFlameBoostActive ? 0xFF5500 : (engine.isSlowTimeActive ? 0x22D3EE : 0xFF2E93)
+        let colorHex: UInt = engine.isFlameBoostActive ? 0xFF5500 : 0xFF2E93
         p.color = RushPixelArt.shared.skColor(hex: colorHex, alpha: 0.88)
         p.size = CGSize(width: engine.isFlameBoostActive ? 5 : 4, height: engine.isFlameBoostActive ? 6 : 4)
         p.alpha = 1.0

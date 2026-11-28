@@ -114,7 +114,7 @@ struct SettingsView: View {
 
                         Spacer()
 
-                        Text(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "2.3")
+                        Text(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "2.4")
                             .font(CheerUpFont.body)
                             .foregroundStyle(CheerUpColors.mutedSilver)
                     }
