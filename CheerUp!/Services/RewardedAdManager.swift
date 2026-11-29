@@ -72,6 +72,7 @@ final class RewardedAdManager: NSObject {
 
     private var hasEarnedRewardForCurrentAd: Bool = false
     private var isSDKStarted: Bool = false
+    private var sdkStartTask: Task<Void, Never>?
 
     private var onRewardEarnedHandler: (() -> Void)?
     private var onDismissedWithoutRewardHandler: (() -> Void)?
@@ -99,7 +100,7 @@ final class RewardedAdManager: NSObject {
                 guard let self else { return }
                 self.isPrivacyOptionsRequired = (ConsentInformation.shared.privacyOptionsRequirementStatus == .required)
                 if requestError != nil {
-                    // Proceed gracefully if offline or UMP unavailable
+                    // If UMP has a cached consent or failed on a non-EEA/offline check, proceed when allowed
                     if ConsentInformation.shared.canRequestAds {
                         self.startSDKIfNeeded()
                         self.preloadAllIfNeeded()
@@ -141,12 +142,43 @@ final class RewardedAdManager: NSObject {
     func startSDKIfNeeded() {
         guard !isSDKStarted else { return }
         #if canImport(UserMessagingPlatform)
-        guard ConsentInformation.shared.canRequestAds else { return }
+        if !ConsentInformation.shared.canRequestAds {
+            // Re-run UMP info update if consent wasn't determined yet, rather than leaving ads dead
+            if ConsentInformation.shared.consentStatus == .unknown {
+                requestConsentAndStartAds()
+            }
+            return
+        }
         #endif
         isSDKStarted = true
         #if canImport(GoogleMobileAds)
-        MobileAds.shared.start { _ in }
+        sdkStartTask = Task { @MainActor [weak self] in
+            await withCheckedContinuation { continuation in
+                MobileAds.shared.start { _ in
+                    continuation.resume()
+                }
+            }
+            self?.sdkStartTask = nil
+        }
         #endif
+    }
+
+    @MainActor
+    private func ensureSDKReady() async {
+        #if canImport(UserMessagingPlatform)
+        if !ConsentInformation.shared.canRequestAds && ConsentInformation.shared.consentStatus == .unknown {
+            await withCheckedContinuation { continuation in
+                let parameters = RequestParameters()
+                ConsentInformation.shared.requestConsentInfoUpdate(with: parameters) { _ in
+                    continuation.resume()
+                }
+            }
+        }
+        #endif
+        startSDKIfNeeded()
+        if let startTask = sdkStartTask {
+            await startTask.value
+        }
     }
 
     // MARK: - Preload (Never auto-presents)
@@ -168,12 +200,21 @@ final class RewardedAdManager: NSObject {
         arcadeLoadTask = Task { @MainActor [weak self] in
             guard let self else { return }
             defer { self.arcadeLoadTask = nil }
+            await self.ensureSDKReady()
             do {
-                let ad = try await RewardedAd.load(with: AdMobConfig.arcadeRewardedAdUnitID, request: Request())
+                let ad = try await Self.loadRewardedAdWithTimeout(unitID: AdMobConfig.arcadeRewardedAdUnitID)
                 self.arcadeRewardedAd = ad
                 self.arcadeRewardedAd?.fullScreenContentDelegate = self
                 self.arcadeState = .ready
             } catch {
+                #if DEBUG
+                if let testAd = try? await Self.loadRewardedAdWithTimeout(unitID: AdMobConfig.testArcadeRewardedAdUnitID) {
+                    self.arcadeRewardedAd = testAd
+                    self.arcadeRewardedAd?.fullScreenContentDelegate = self
+                    self.arcadeState = .ready
+                    return
+                }
+                #endif
                 self.arcadeRewardedAd = nil
                 self.arcadeState = .failed(error.localizedDescription)
             }
@@ -201,19 +242,28 @@ final class RewardedAdManager: NSObject {
         wheelsLoadTask = Task { @MainActor [weak self] in
             guard let self else { return }
             defer { self.wheelsLoadTask = nil }
+            await self.ensureSDKReady()
             do {
-                let ad = try await RewardedInterstitialAd.load(with: AdMobConfig.wheelsAdUnitID, request: Request())
+                let ad = try await Self.loadRewardedInterstitialAdWithTimeout(unitID: AdMobConfig.wheelsAdUnitID)
                 self.wheelsRewardedInterstitialAd = ad
                 self.wheelsRewardedInterstitialAd?.fullScreenContentDelegate = self
                 self.wheelsState = .ready
             } catch {
                 // Fallback to standard RewardedAd if unit was created with Rewarded format
                 do {
-                    let fallbackAd = try await RewardedAd.load(with: AdMobConfig.wheelsAdUnitID, request: Request())
+                    let fallbackAd = try await Self.loadRewardedAdWithTimeout(unitID: AdMobConfig.wheelsAdUnitID)
                     self.wheelsFallbackRewardedAd = fallbackAd
                     self.wheelsFallbackRewardedAd?.fullScreenContentDelegate = self
                     self.wheelsState = .ready
                 } catch let fallbackError {
+                    #if DEBUG
+                    if let testRI = try? await Self.loadRewardedInterstitialAdWithTimeout(unitID: AdMobConfig.testWheelsAdUnitID) {
+                        self.wheelsRewardedInterstitialAd = testRI
+                        self.wheelsRewardedInterstitialAd?.fullScreenContentDelegate = self
+                        self.wheelsState = .ready
+                        return
+                    }
+                    #endif
                     self.wheelsRewardedInterstitialAd = nil
                     self.wheelsFallbackRewardedAd = nil
                     self.wheelsState = .failed(fallbackError.localizedDescription)
@@ -230,6 +280,38 @@ final class RewardedAdManager: NSObject {
         )
         #endif
     }
+
+    #if canImport(GoogleMobileAds)
+    private static func loadRewardedAdWithTimeout(unitID: String, timeoutSeconds: TimeInterval = 10.0) async throws -> RewardedAd {
+        try await withThrowingTaskGroup(of: RewardedAd.self) { group in
+            group.addTask { @MainActor in
+                try await RewardedAd.load(with: unitID, request: Request())
+            }
+            group.addTask {
+                try await Task.sleep(nanoseconds: UInt64(timeoutSeconds * 1_000_000_000))
+                throw NSError(domain: "com.gc.cheerup.ads", code: -1001, userInfo: [NSLocalizedDescriptionKey: "Ad request timed out."])
+            }
+            let result = try await group.next()!
+            group.cancelAll()
+            return result
+        }
+    }
+
+    private static func loadRewardedInterstitialAdWithTimeout(unitID: String, timeoutSeconds: TimeInterval = 10.0) async throws -> RewardedInterstitialAd {
+        try await withThrowingTaskGroup(of: RewardedInterstitialAd.self) { group in
+            group.addTask { @MainActor in
+                try await RewardedInterstitialAd.load(with: unitID, request: Request())
+            }
+            group.addTask {
+                try await Task.sleep(nanoseconds: UInt64(timeoutSeconds * 1_000_000_000))
+                throw NSError(domain: "com.gc.cheerup.ads", code: -1001, userInfo: [NSLocalizedDescriptionKey: "Ad request timed out."])
+            }
+            let result = try await group.next()!
+            group.cancelAll()
+            return result
+        }
+    }
+    #endif
 
     /// Backward compatibility alias for preloadArcadeAdIfNeeded
     func preloadIfNeeded() {
@@ -295,6 +377,8 @@ final class RewardedAdManager: NSObject {
         Task { @MainActor [weak self] in
             guard let self else { return }
 
+            await self.ensureSDKReady()
+
             // If an active preload is already in flight, wait for it instead of silently returning
             if let activeTask = self.arcadeLoadTask {
                 await activeTask.value
@@ -314,10 +398,10 @@ final class RewardedAdManager: NSObject {
                 return
             }
 
-            // Otherwise load now (with fallback to secondary Rewarded / RewardedInterstitial unit if primary fails)
+            // Otherwise load now (with timeout + fallback to secondary unit / Debug test unit)
             self.arcadeState = .loading
             do {
-                let ad = try await RewardedAd.load(with: AdMobConfig.arcadeRewardedAdUnitID, request: Request())
+                let ad = try await Self.loadRewardedAdWithTimeout(unitID: AdMobConfig.arcadeRewardedAdUnitID)
                 self.arcadeRewardedAd = ad
                 self.presentLoadedArcadeAd(
                     ad,
@@ -344,7 +428,7 @@ final class RewardedAdManager: NSObject {
                 }
                 // Fallback 2: attempt live load of wheelsAdUnitID as RewardedAd / RewardedInterstitialAd
                 do {
-                    let ad = try await RewardedAd.load(with: AdMobConfig.wheelsAdUnitID, request: Request())
+                    let ad = try await Self.loadRewardedAdWithTimeout(unitID: AdMobConfig.wheelsAdUnitID)
                     self.wheelsFallbackRewardedAd = ad
                     self.presentLoadedWheelsRewardedAd(
                         ad,
@@ -353,7 +437,7 @@ final class RewardedAdManager: NSObject {
                     )
                 } catch {
                     do {
-                        let ri = try await RewardedInterstitialAd.load(with: AdMobConfig.wheelsAdUnitID, request: Request())
+                        let ri = try await Self.loadRewardedInterstitialAdWithTimeout(unitID: AdMobConfig.wheelsAdUnitID)
                         self.wheelsRewardedInterstitialAd = ri
                         self.presentLoadedWheelsInterstitialAd(
                             ri,
@@ -361,6 +445,17 @@ final class RewardedAdManager: NSObject {
                             onDismissedWithoutReward: onDismissedWithoutReward
                         )
                     } catch let finalError {
+                        #if DEBUG
+                        if let testAd = try? await Self.loadRewardedAdWithTimeout(unitID: AdMobConfig.testArcadeRewardedAdUnitID) {
+                            self.arcadeRewardedAd = testAd
+                            self.presentLoadedArcadeAd(
+                                testAd,
+                                onRewardEarned: onRewardEarned,
+                                onDismissedWithoutReward: onDismissedWithoutReward
+                            )
+                            return
+                        }
+                        #endif
                         self.arcadeRewardedAd = nil
                         self.arcadeState = .failed(finalError.localizedDescription)
                         onDismissedWithoutReward?()

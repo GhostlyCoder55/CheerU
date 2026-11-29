@@ -19,6 +19,18 @@ struct RootView: View {
     @State private var isShowingLaunchScreen = true
     @State private var appState = AppState()
     @State private var languageManager = LanguageManager.shared
+    @State private var updateManager = AppUpdateManager.shared
+    @State private var notificationManager = NotificationManager.shared
+    @State private var adManager = RewardedAdManager.shared
+
+    private var canPresentSystemPrompt: Bool {
+        !isShowingLaunchScreen
+            && languageManager.hasCompletedLanguageOnboarding
+            && !appState.isPlayingGame
+            && !appState.showingIntro
+            && appState.selectedGame == nil
+            && !adManager.isPresentingAd
+    }
 
     var body: some View {
         ZStack {
@@ -43,11 +55,42 @@ struct RootView: View {
                     .transition(.opacity)
             }
 
+            if canPresentSystemPrompt, let update = updateManager.availableUpdate {
+                UpdateAvailablePromptView(
+                    update: update,
+                    onUpdateNow: {
+                        updateManager.openAppStore()
+                    },
+                    onLater: {
+                        withAnimation(.easeOut(duration: 0.2)) {
+                            updateManager.dismissForLater()
+                        }
+                    }
+                )
+                .zIndex(50)
+            } else if canPresentSystemPrompt && notificationManager.shouldShowPermissionExplanation {
+                NotificationPermissionPromptView(
+                    onEnable: {
+                        Task {
+                            await notificationManager.acceptPermissionExplanation()
+                        }
+                    },
+                    onNotNow: {
+                        withAnimation(.easeOut(duration: 0.2)) {
+                            notificationManager.declinePermissionExplanation()
+                        }
+                    }
+                )
+                .zIndex(40)
+            }
+
             if isShowingLaunchScreen {
                 LaunchScreenView()
                     .transition(.opacity)
             }
         }
+        .animation(.easeInOut(duration: 0.22), value: updateManager.availableUpdate)
+        .animation(.easeInOut(duration: 0.22), value: notificationManager.shouldShowPermissionExplanation)
         .onAppear {
             GameCenterManager.shared.authenticateLocalPlayer()
             RewardedAdManager.shared.requestConsentAndStartAds()
@@ -59,7 +102,12 @@ struct RootView: View {
         }
         .onChange(of: scenePhase) { _, newPhase in
             guard languageManager.hasCompletedLanguageOnboarding else { return }
-            if newPhase == .active || newPhase == .background {
+            if newPhase == .active {
+                Task {
+                    await NotificationManager.shared.refreshScheduleIfNeeded()
+                    await AppUpdateManager.shared.checkForUpdatesIfNeeded()
+                }
+            } else if newPhase == .background {
                 Task {
                     await NotificationManager.shared.refreshScheduleIfNeeded()
                 }
@@ -254,7 +302,8 @@ struct ArcadeRootView: View {
         .animation(CheerUpAnimation.fadeMedium, value: appState.isPlayingGame)
         .animation(CheerUpAnimation.fadeMedium, value: appState.showingIntro)
         .task {
-            await NotificationManager.shared.requestAuthorizationIfNeeded()
+            await NotificationManager.shared.prepareNotificationsOnHomeIfNeeded()
+            await AppUpdateManager.shared.checkForUpdatesIfNeeded()
         }
     }
 

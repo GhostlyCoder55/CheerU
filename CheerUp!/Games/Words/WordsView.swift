@@ -1931,6 +1931,7 @@ struct WordsView: View {
             Color.black.opacity(0.72)
                 .ignoresSafeArea()
                 .onTapGesture {
+                    viewModel.isRequestingRewardedAd = false
                     viewModel.showClueOverlay = false
                 }
 
@@ -1946,6 +1947,7 @@ struct WordsView: View {
                     }
                     Spacer()
                     Button(action: {
+                        viewModel.isRequestingRewardedAd = false
                         viewModel.showClueOverlay = false
                     }) {
                         Image(systemName: "xmark")

@@ -9,6 +9,7 @@ struct SettingsView: View {
     @State private var soundEnabled: Bool = AudioManager.shared.isEnabled
     @State private var hapticsEnabled: Bool = HapticsManager.shared.isEnabled
     @State private var notificationsEnabled: Bool = NotificationManager.shared.isEnabled
+    @State private var reminderTime: Date = NotificationManager.shared.reminderTimeDate
     @State private var showNotificationDeniedAlert = false
     @State private var appeared = false
     @State private var languageManager = LanguageManager.shared
@@ -81,7 +82,7 @@ struct SettingsView: View {
                         rowDivider
 
                         settingsToggleRow(
-                            title: languageManager.tr("Play Reminders", "Rappels de jeu", "Recordatorios"),
+                            title: languageManager.tr("Daily Reminders", "Rappels quotidiens", "Recordatorios diarios"),
                             systemImage: "bell.badge.fill",
                             isOn: $notificationsEnabled
                         )
@@ -91,10 +92,49 @@ struct SettingsView: View {
                                 if !success && newValue {
                                     notificationsEnabled = false
                                     showNotificationDeniedAlert = true
+                                } else {
+                                    reminderTime = NotificationManager.shared.reminderTimeDate
                                 }
                             }
                         }
+
+                        if notificationsEnabled {
+                            rowDivider
+
+                            HStack(spacing: 12) {
+                                Image(systemName: "clock.fill")
+                                    .font(.system(size: 16, weight: .semibold))
+                                    .foregroundStyle(CheerUpColors.mutedSilver)
+                                    .frame(width: 24)
+
+                                Text(languageManager.tr("Reminder Time", "Heure du rappel", "Hora del recordatorio"))
+                                    .font(CheerUpFont.body)
+                                    .foregroundStyle(CheerUpColors.lightGrey)
+
+                                Spacer()
+
+                                DatePicker(
+                                    "",
+                                    selection: $reminderTime,
+                                    displayedComponents: .hourAndMinute
+                                )
+                                .labelsHidden()
+                                .datePickerStyle(.compact)
+                                .tint(CheerUpColors.lightGrey)
+                                .preferredColorScheme(.dark)
+                                .onChange(of: reminderTime) { _, newTime in
+                                    HapticsManager.shared.selection()
+                                    Task {
+                                        await NotificationManager.shared.updateReminderTime(from: newTime)
+                                    }
+                                }
+                            }
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 10)
+                            .transition(.opacity.combined(with: .move(edge: .top)))
+                        }
                     }
+                    .animation(.easeInOut(duration: 0.22), value: notificationsEnabled)
                 }
 
                 // LANGUAGE Section
@@ -175,7 +215,7 @@ struct SettingsView: View {
 
                         Spacer()
 
-                        Text(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "2.4")
+                        Text(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "2.5")
                             .font(CheerUpFont.body)
                             .foregroundStyle(CheerUpColors.mutedSilver)
                     }
@@ -203,6 +243,7 @@ struct SettingsView: View {
             } else {
                 notificationsEnabled = NotificationManager.shared.isEnabled
             }
+            reminderTime = NotificationManager.shared.reminderTimeDate
         }
         .alert(
             languageManager.tr("Notifications Disabled", "Notifications désactivées", "Notificaciones desactivadas"),
@@ -216,9 +257,9 @@ struct SettingsView: View {
             Button(languageManager.tr("Cancel", "Annuler", "Cancelar"), role: .cancel) {}
         } message: {
             Text(languageManager.tr(
-                "Enable notifications in iOS Settings to get a reminder every two days.",
-                "Active les notifications dans les réglages iOS pour recevoir un rappel tous les deux jours.",
-                "Activa las notificaciones en los ajustes de iOS para recibir un recordatorio cada dos días."
+                "Enable notifications in iOS Settings to receive daily play reminders.",
+                "Active les notifications dans les réglages iOS pour recevoir des rappels quotidiens.",
+                "Activa las notificaciones en los ajustes de iOS para recibir recordatorios diarios."
             ))
         }
     }

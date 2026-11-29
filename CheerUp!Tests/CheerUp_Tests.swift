@@ -457,10 +457,12 @@ struct CheerUp_Tests {
         }
     }
 
-    @Test @MainActor func notificationManagerConfiguresTwoDayTrilingualReminders() async throws {
-        #expect(NotificationManager.twoDaysInterval == 172_800)
-        #expect(NotificationManager.reminderIdentifier == "cheerup.reminder.twoDays")
-        #expect(!NotificationManager.reminderMessages.isEmpty)
+    @Test @MainActor func notificationManagerConfiguresDailyTrilingualReminders() async throws {
+        #expect(NotificationManager.defaultReminderHour == 18)
+        #expect(NotificationManager.defaultReminderMinute == 0)
+        #expect(NotificationManager.reminderPrefix == "cheerup.reminder.daily.")
+        #expect(NotificationManager.scheduleHorizonDays == 30)
+        #expect(NotificationManager.reminderMessages.count >= 7)
 
         for message in NotificationManager.reminderMessages {
             #expect(!message.en.isEmpty)
@@ -478,6 +480,80 @@ struct CheerUp_Tests {
         #expect(frContent.body == NotificationManager.reminderMessages[0].fr)
         #expect(esContent.body == NotificationManager.reminderMessages[0].es)
         #expect(enContent.sound == .default)
+
+        // Verify consecutive days never receive the same message index
+        let rotated = NotificationManager.rotatedMessageIndices(
+            count: NotificationManager.scheduleHorizonDays,
+            messageCount: NotificationManager.reminderMessages.count,
+            startDaySeed: 9123
+        )
+        #expect(rotated.count == NotificationManager.scheduleHorizonDays)
+        for idx in 1..<rotated.count {
+            #expect(rotated[idx] != rotated[idx - 1])
+        }
+
+        // Verify trigger date rolls to tomorrow if today's reminder time has already passed
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let beforeSixPM = calendar.date(from: DateComponents(year: 2026, month: 6, day: 15, hour: 17, minute: 0))!
+        let afterSixPM = calendar.date(from: DateComponents(year: 2026, month: 6, day: 15, hour: 18, minute: 30))!
+
+        let datesBefore = NotificationManager.upcomingTriggerDates(
+            count: 3, hour: 18, minute: 0, relativeTo: beforeSixPM, calendar: calendar
+        )
+        let datesAfter = NotificationManager.upcomingTriggerDates(
+            count: 3, hour: 18, minute: 0, relativeTo: afterSixPM, calendar: calendar
+        )
+        #expect(calendar.component(.day, from: datesBefore[0]) == 15)
+        #expect(calendar.component(.day, from: datesAfter[0]) == 16)
+        #expect(NotificationManager.identifier(for: datesBefore[0], calendar: calendar) == "cheerup.reminder.daily.2026-06-15")
+    }
+
+    @Test @MainActor func appUpdateManagerComparesVersionsParsesLookupAndHandlesLaterSuppression() async throws {
+        #expect(AppUpdateManager.isVersion("2.5", newerThan: "2.4"))
+        #expect(AppUpdateManager.isVersion("2.4.1", newerThan: "2.4"))
+        #expect(AppUpdateManager.isVersion("2.10", newerThan: "2.9"))
+        #expect(!AppUpdateManager.isVersion("2.4.0", newerThan: "2.4"))
+        #expect(!AppUpdateManager.isVersion("2.3.9", newerThan: "2.4"))
+
+        let lookupJSON = """
+        {
+          "resultCount": 1,
+          "results": [
+            {
+              "version": "2.6.0",
+              "trackId": 123456789,
+              "trackViewUrl": "http://apps.apple.com/us/app/cheerup/id123456789",
+              "releaseNotes": "New arcade challenges!"
+            }
+          ]
+        }
+        """.data(using: .utf8)!
+
+        let parsed = AppUpdateManager.evaluateLookupData(lookupJSON, installedVersion: "2.4")
+        #expect(parsed != nil)
+        #expect(parsed?.latestVersion == "2.6.0")
+        #expect(parsed?.appStoreURL.scheme == "https")
+
+        let sameVersionParsed = AppUpdateManager.evaluateLookupData(lookupJSON, installedVersion: "2.6.0")
+        #expect(sameVersionParsed == nil)
+
+        let invalidData = Data("not-json".utf8)
+        #expect(AppUpdateManager.evaluateLookupData(invalidData, installedVersion: "2.4") == nil)
+
+        // Verify "Later" cooldown suppresses same version until a newer release or cooldown expiry
+        let suiteName = "cheerup.test.update.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let manager = AppUpdateManager(defaults: defaults)
+        defaults.set("2.6.0", forKey: "cheerup.appUpdate.dismissedVersion")
+        let baseDate = Date(timeIntervalSince1970: 1_700_000_000)
+        defaults.set(baseDate, forKey: "cheerup.appUpdate.dismissedDate")
+
+        #expect(manager.isUpdateSuppressedByLater(latestVersion: "2.6.0", now: baseDate.addingTimeInterval(3600)))
+        #expect(!manager.isUpdateSuppressedByLater(latestVersion: "2.7.0", now: baseDate.addingTimeInterval(3600)))
+        #expect(!manager.isUpdateSuppressedByLater(latestVersion: "2.6.0", now: baseDate.addingTimeInterval(AppUpdateManager.laterCooldown + 10)))
     }
 
     @Test func rewardedAdManagerPreventsDuplicatesOverlapsAndUnrewardedDismissals() async throws {
