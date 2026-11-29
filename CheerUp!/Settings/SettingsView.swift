@@ -4,6 +4,7 @@ import UIKit
 // MARK: - Settings View
 
 struct SettingsView: View {
+    @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @State private var soundEnabled: Bool = AudioManager.shared.isEnabled
     @State private var hapticsEnabled: Bool = HapticsManager.shared.isEnabled
@@ -13,15 +14,44 @@ struct SettingsView: View {
     @State private var languageManager = LanguageManager.shared
 
     var body: some View {
-        ScrollView(showsIndicators: false) {
-            VStack(spacing: 18) {
-                // Seamless Header (no NavigationBar hairline or translucent step)
-                Text(languageManager.tr("Settings", "Réglages", "Ajustes"))
-                    .font(CheerUpFont.title3)
-                    .foregroundStyle(CheerUpColors.lightGrey)
-                    .frame(maxWidth: .infinity, alignment: .center)
-                    .padding(.top, 22)
-                    .padding(.bottom, 2)
+        ZStack {
+            LinearGradient(
+                colors: CheerUpColors.backgroundGradient,
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .ignoresSafeArea()
+
+            ScrollView(showsIndicators: false) {
+                VStack(spacing: 18) {
+                // Full-Screen Header with Exit Button (Top-Right)
+                HStack {
+                    Color.clear
+                        .frame(width: 36, height: 36)
+
+                    Spacer()
+
+                    Text(languageManager.tr("Settings", "Réglages", "Ajustes"))
+                        .font(CheerUpFont.title3)
+                        .foregroundStyle(CheerUpColors.lightGrey)
+
+                    Spacer()
+
+                    Button(action: {
+                        HapticsManager.shared.selection()
+                        dismiss()
+                    }) {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 14, weight: .bold))
+                            .foregroundStyle(CheerUpColors.lightGrey.opacity(0.92))
+                            .frame(width: 36, height: 36)
+                            .background(CheerUpColors.blueGrey.opacity(0.6))
+                            .clipShape(Circle())
+                    }
+                    .accessibilityLabel(languageManager.tr("Close", "Fermer", "Cerrar"))
+                }
+                .padding(.top, 8)
+                .padding(.bottom, 4)
 
                 // PREFERENCES Section
                 settingsSection(
@@ -162,6 +192,7 @@ struct SettingsView: View {
         .scrollBounceBehavior(.basedOnSize)
         .background(Color.clear)
         .tint(CheerUpColors.lightGrey)
+        }
         .onAppear {
             appeared = true
         }

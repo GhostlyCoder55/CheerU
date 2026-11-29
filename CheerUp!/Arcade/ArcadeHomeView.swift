@@ -74,18 +74,8 @@ struct ArcadeHomeView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             }
         }
-        .sheet(isPresented: $showSettings) {
+        .fullScreenCover(isPresented: $showSettings) {
             SettingsView()
-                .presentationDetents([.medium, .large])
-                .presentationDragIndicator(.visible)
-                .presentationCornerRadius(28)
-                .presentationBackground {
-                    LinearGradient(
-                        colors: [CheerUpColors.darkBlue, CheerUpColors.deepNavy],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                }
         }
         .onAppear {
             loadScores()
